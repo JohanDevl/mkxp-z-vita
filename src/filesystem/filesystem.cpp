@@ -30,6 +30,10 @@
 
 #include "eventthread.h"
 #include "sharedstate.h"
+#ifdef __vita__
+#include "vita/vita-names.h"
+#include <sys/stat.h>
+#endif
 
 #include <physfs.h>
 
@@ -356,6 +360,11 @@ struct CacheEnumData {
   FileSystemPrivate *p;
   std::stack<std::vector<std::string> *> fileLists;
 
+#ifdef __vita__
+  /* Paths whose last component has decomposed accents */
+  std::vector<std::string> decomposed;
+#endif
+
 #ifdef __APPLE__
   iconv_t nfd2nfc;
   char buf[512];
@@ -410,6 +419,11 @@ static PHYSFS_EnumerateCallbackResult cacheEnumCB(void *d, const char *origdir,
   /* Deal with OSX' weird UTF-8 standards */
   data.toNFC(fullPath);
 
+#ifdef __vita__
+  if (vitaComposeName(fname) != fname)
+    data.decomposed.push_back(fullPath);
+#endif
+
   std::string mixedCase(fullPath);
   std::string lowerCase = mixedCase;
   strTolower(lowerCase);
@@ -441,6 +455,35 @@ static PHYSFS_EnumerateCallbackResult cacheEnumCB(void *d, const char *origdir,
   return PHYSFS_ENUM_OK;
 }
 
+#ifdef __vita__
+/* Gives the files the names the game asks for, once and for all: scripts
+ * also look at them without going through the path cache.
+ * Returns whether something changed. */
+static bool composeNames(const std::vector<std::string> &paths) {
+  int renamed = 0;
+
+  /* A folder is listed before its contents, so go backwards */
+  for (size_t i = paths.size(); i-- > 0;) {
+    const char *root = PHYSFS_getRealDir(paths[i].c_str());
+    if (!root)
+      continue;
+
+    const std::string from = std::string(root) + "/" + paths[i];
+    const size_t slash = from.rfind('/') + 1;
+    const std::string to = from.substr(0, slash) + vitaComposeName(from.substr(slash));
+
+    struct stat st;
+    if (stat(to.c_str(), &st) != 0 && rename(from.c_str(), to.c_str()) == 0)
+      ++renamed;
+  }
+
+  if (!paths.empty())
+    Debug() << "File names with decomposed accents:" << paths.size() << "renamed:" << renamed;
+
+  return renamed > 0;
+}
+#endif
+
 void FileSystem::createPathCache() {
   Debug() << "Loading path cache...";
 
@@ -449,6 +492,13 @@ void FileSystem::createPathCache() {
   PHYSFS_enumerate("", cacheEnumCB, &data);
 
   p->havePathCache = true;
+
+#ifdef __vita__
+  if (composeNames(data.decomposed)) {
+    reloadPathCache();
+    return;
+  }
+#endif
 
   Debug() << "Path cache completed.";
 }

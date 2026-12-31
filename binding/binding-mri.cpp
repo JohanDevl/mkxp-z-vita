@@ -134,6 +134,10 @@ RB_METHOD(mkxpSettingsMenu);
 RB_METHOD(mkxpCpuCount);
 RB_METHOD(mkxpSystemMemory);
 RB_METHOD(mkxpReloadPathCache);
+#ifdef __vita__
+void vitaLogMemory(const char *when);
+RB_METHOD(mkxpLogMemory);
+#endif
 RB_METHOD(mkxpAddPath);
 RB_METHOD(mkxpRemovePath);
 RB_METHOD(mkxpFileExists);
@@ -247,6 +251,9 @@ static void mriBindingInit() {
     _rb_define_module_function(mod, "nproc", mkxpCpuCount);
     _rb_define_module_function(mod, "memory", mkxpSystemMemory);
     _rb_define_module_function(mod, "reload_cache", mkxpReloadPathCache);
+#ifdef __vita__
+    _rb_define_module_function(mod, "log_memory", mkxpLogMemory);
+#endif
     _rb_define_module_function(mod, "mount", mkxpAddPath);
     _rb_define_module_function(mod, "unmount", mkxpRemovePath);
     _rb_define_module_function(mod, "file_exist?", mkxpFileExists);
@@ -542,6 +549,19 @@ RB_METHOD(mkxpSystemMemory) {
     
     return INT2NUM(SDL_GetSystemRAM());
 }
+
+#ifdef __vita__
+/* System.log_memory("where"): a line in boot.log */
+RB_METHOD(mkxpLogMemory) {
+    RB_UNUSED_PARAM;
+    
+    const char *when;
+    rb_get_args(argc, argv, "z", &when RB_ARG_END);
+    vitaLogMemory(when);
+    
+    return Qnil;
+}
+#endif
 
 RB_METHOD_GUARD(mkxpReloadPathCache) {
     RB_UNUSED_PARAM;

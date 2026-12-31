@@ -17,6 +17,7 @@
 #include <new>
 #include <psp2/kernel/sysmem.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #define MiB (1024 * 1024)
@@ -31,13 +32,16 @@ unsigned int sceLibcHeapSize = 32 * MiB;
 /* What the process needs from the main memory besides the newlib heap:
  *   32 MiB  the SceLibc heap above
  *    4 MiB  the GPU driver's own memory
- *   64 MiB  thread stacks (8 for the script thread), modules, fiber stacks
- *           (324 KiB each: some 100 fibers alive at the same time)
+ *   40 MiB  thread stacks (8 for the script thread), modules, fiber stacks
+ *           (324 KiB each)
  *   48 MiB  render targets: the driver takes at least 72 KiB of main
  *           memory for every texture that is drawn into, and mkxp has one
  *           per bitmap, so this covers about 650 of them
  * Textures themselves live in the separate video memory. */
-static const int RESERVE = 148 * MiB;
+static const int RESERVE = 124 * MiB;
+/* A full Essentials game (Pokémon Decay) keeps 145 MiB of the heap busy:
+ * 27 for the engine and the sound font, 68 for the compiled scripts, 45 for
+ * the battle animations. */
 static const int HEAP_MIN = 64 * MiB;
 static const int HEAP_MAX = 256 * MiB;
 
@@ -105,6 +109,11 @@ static void outOfMemory() {
 
 void vitaInstallMemoryHandler() {
     std::set_new_handler(outOfMemory);
+
+    /* Ruby lets up to 128 MB of garbage pile up before a full GC, and adds
+     * 80% of object slots each time it runs out. Read by its GC at start. */
+    setenv("RUBY_GC_OLDMALLOC_LIMIT_MAX", "32000000", 0);
+    setenv("RUBY_GC_HEAP_GROWTH_MAX_SLOTS", "100000", 0);
 }
 
 void vitaTrackMemory() {
