@@ -1,0 +1,16 @@
+diff --git a/compile.c b/compile.c
+index 8338994..c2aad7d 100644
+--- a/compile.c
++++ b/compile.c
+@@ -88,7 +88,10 @@ typedef struct iseq_label_data {
+ 
+ typedef struct iseq_insn_data {
+     LINK_ELEMENT link;
+-    enum ruby_vminsn_type insn_id;
++    /* Not an enum: the optimizer compares insn_id before it knows whether
++     * the element is an INSN. The ARM EABI makes this enum one byte, which
++     * then matches the low byte of ADJUST.label once in 64 pointers. */
++    int insn_id;
+     int operand_size;
+     int sc_state;
+     VALUE *operands;

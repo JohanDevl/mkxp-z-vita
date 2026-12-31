@@ -3,7 +3,8 @@
 
   emu.py install <mkxp-z.vpk> <ruby-stdlib.zip>   install the runtime
   emu.py game <folder> [name]                     link a game folder into ux0:
-  emu.py start [--uncapped]                       boot the runtime in the background
+  emu.py start [--uncapped] [--precise]           boot the runtime in the background
+                                                  (--precise: slow JIT, exact fault reports)
   emu.py cmd <command...>                         press/down/up/stick/wait/shot/stats
   emu.py log [n]                                  the end of boot.log
   emu.py status                                   running or not, and the last lines
@@ -66,7 +67,8 @@ def start(*opts):
     cfg = cfgdir / "config.yml"
     cfg.write_text(f"initial-setup: true\npref-path: {FS}/\nbackend-renderer: Vulkan\nshow-welcome: false\n"
                    "warn-missing-firmware: false\ncheck-for-updates: false\nlog-level: 2\nvalidation-layer: false\n"
-                   "audio-backend: SDL\ndiscord-rich-presence: false\nuser-id: 00\nuser-auto-connect: true\n")
+                   "audio-backend: SDL\ndiscord-rich-presence: false\nuser-id: 00\nuser-auto-connect: true\n"
+                   f"cpu-opt: {'false' if '--precise' in opts else 'true'}\n")
     env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(ROOT), GLES_HLE_SOCKET=str(SOCK),
                SDL_AUDIODRIVER="dummy", LIBGL_ALWAYS_SOFTWARE="1", EGL_PLATFORM="surfaceless")
     if "--uncapped" in opts:
