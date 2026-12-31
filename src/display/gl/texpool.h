@@ -37,6 +37,9 @@ public:
 
 	void disable();
 
+	/* Bytes of the textures handed out and not released yet */
+	int64_t liveSize() const;
+
 private:
 	TexPoolPrivate *p;
 };

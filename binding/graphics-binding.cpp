@@ -260,9 +260,17 @@ RB_METHOD_GUARD_END
 
 void bitmapInitProps(Bitmap *b, VALUE self);
 
+#ifdef __vita__
+void collectDroppedBitmaps();
+#endif
+
 RB_METHOD_GUARD(graphicsSnapToBitmap)
 {
     RB_UNUSED_PARAM;
+    
+#ifdef __vita__
+    collectDroppedBitmaps();
+#endif
     
     Bitmap *result = 0;
     

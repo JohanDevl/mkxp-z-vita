@@ -68,6 +68,9 @@ struct TexPoolPrivate
 	/* Current amount of TexFBOs cached */
 	uint16_t objCount;
 
+	/* Memory of the TexFBOs in use outside of the cache */
+	int64_t liveSize;
+
 	/* Has this pool been disabled? */
 	bool disabled;
 
@@ -75,6 +78,7 @@ struct TexPoolPrivate
 	    : maxMemSize(maxMemSize),
 	      memSize(0),
 	      objCount(0),
+	      liveSize(0),
 	      disabled(false)
 	{}
 };
@@ -119,6 +123,7 @@ TEXFBO TexPool::request(int width, int height)
 		p->priorityQueue.erase(cnode.prioIter);
 
 		p->memSize -= byteCount(size);
+		p->liveSize += byteCount(size);
 		--p->objCount;
 
 //		Debug() << "TexPool: <?+> (" << width << height << ")";
@@ -136,6 +141,7 @@ TEXFBO TexPool::request(int width, int height)
 	TEXFBO::init(cnode.obj);
 	TEXFBO::allocEmpty(cnode.obj, width, height);
 	TEXFBO::linkFBO(cnode.obj);
+	p->liveSize += byteCount(size);
 
 //	Debug() << "TexPool: <?-> (" << width << height << ")";
 
@@ -150,6 +156,9 @@ void TexPool::release(TEXFBO &obj)
 		return;
 	}
 
+	Size size(obj.width, obj.height);
+	p->liveSize -= byteCount(size);
+
 	if (p->disabled)
 	{
 		/* If we're disabled, delete without caching */
@@ -157,8 +166,6 @@ void TexPool::release(TEXFBO &obj)
 		TEXFBO::fini(obj);
 		return;
 	}
-
-	Size size(obj.width, obj.height);
 
 	uint32_t newMemSize = p->memSize + byteCount(size);
 
@@ -206,6 +213,11 @@ void TexPool::release(TEXFBO &obj)
 	++p->objCount;
 
 //	Debug() << "TexPool: <!+> (" << obj.width << obj.height << ") Current size:" << p->memSize;
+}
+
+int64_t TexPool::liveSize() const
+{
+	return p->liveSize;
 }
 
 void TexPool::disable()
