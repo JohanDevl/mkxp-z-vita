@@ -304,6 +304,9 @@ void ALStream::startStream(double offset)
 
 	thread = createSDLThread
 		<ALStream, &ALStream::streamData>(this, threadName);
+
+	if (!thread)
+		Debug() << "Unable to start audio stream:" << SDL_GetError();
 }
 
 void ALStream::pauseStream()

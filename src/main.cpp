@@ -54,6 +54,7 @@
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/sysmodule.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/power.h>
 #include <taihen.h>
 #include <stdarg.h>
 #include "vita/vita-mem.h"
@@ -306,6 +307,19 @@ int main(int argc, char *argv[]) {
 #ifdef __vita__
     vitaInstallMemoryHandler();
     vitaLogMemory("main");
+    {
+        /* Applications start at 333 MHz. Script heavy games need all the
+         * console grants without a plugin. */
+        scePowerSetArmClockFrequency(444);
+        scePowerSetBusClockFrequency(222);
+        scePowerSetGpuClockFrequency(222);
+        scePowerSetGpuXbarClockFrequency(166);
+        char buf[96];
+        snprintf(buf, sizeof(buf), "clocks: cpu %d bus %d gpu %d xbar %d MHz",
+                 scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
+                 scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
+        vitaBootLog(buf);
+    }
 #endif
 #ifdef __vita__
     /* SDL's PVR backend loads the GLES2 driver modules from

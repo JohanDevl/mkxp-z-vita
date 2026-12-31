@@ -1,0 +1,51 @@
+diff --git a/cont.c b/cont.c
+index aa9aaf1..619c214 100644
+--- a/cont.c
++++ b/cont.c
+@@ -647,12 +647,25 @@ fiber_pool_stack_acquire(struct fiber_pool * fiber_pool)
+         if (count > maximum) count = maximum;
+         if (count < minimum) count = minimum;
+ 
++#ifdef __vita__
++        // No overcommit here: every stack is real memory, shared with the
++        // thread stacks and the GPU driver. So grow in small steps, and look
++        // for the stacks of dead fibers first.
++        if (count > 8) count = 8;
++        if (fiber_pool->count >= 32) {
++            rb_gc();
++            vacancy = fiber_pool_vacancy_pop(fiber_pool);
++        }
++        if (!vacancy)
++#endif
++        {
+         fiber_pool_expand(fiber_pool, count);
+ 
+         // The free list should now contain some stacks:
+         VM_ASSERT(fiber_pool->vacancies);
+ 
+         vacancy = fiber_pool_vacancy_pop(fiber_pool);
++        }
+     }
+ 
+     VM_ASSERT(vacancy);
+diff --git a/vita_mem_impl.c b/vita_mem_impl.c
+index b8b4c8f..38cbd6c 100644
+--- a/vita_mem_impl.c
++++ b/vita_mem_impl.c
+@@ -45,6 +45,16 @@ void *vita_mmap(void *addr, size_t length) {
+         errno = ENOMEM;
+         return MAP_FAILED;
+     }
++    /* The memory outside of the newlib heap also feeds the GPU driver and
++     * every new thread (music, sounds). They fail silently or fatally when
++     * it runs out; a fiber raises an error the script can see. */
++    SceKernelFreeMemorySizeInfo mem;
++    mem.size = sizeof(mem);
++    if (sceKernelGetFreeMemorySize(&mem) >= 0 && mem.size_user < (int)length + 32 * 1024 * 1024) {
++        sceKernelUnlockLwMutex(&mutex, 1);
++        errno = ENOMEM;
++        return MAP_FAILED;
++    }
+     SceUID uid = sceKernelAllocMemBlock("RubyMem", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, length, &opt);
+     if (uid < 0) {
+         sceKernelUnlockLwMutex(&mutex, 1);

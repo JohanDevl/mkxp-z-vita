@@ -31,12 +31,13 @@ unsigned int sceLibcHeapSize = 32 * MiB;
 /* What the process needs from the main memory besides the newlib heap:
  *   32 MiB  the SceLibc heap above
  *    4 MiB  the GPU driver's own memory
- *   16 MiB  thread stacks (8 for the script thread), fiber stacks, modules
+ *   64 MiB  thread stacks (8 for the script thread), modules, fiber stacks
+ *           (324 KiB each: some 100 fibers alive at the same time)
  *   48 MiB  render targets: the driver takes at least 72 KiB of main
  *           memory for every texture that is drawn into, and mkxp has one
  *           per bitmap, so this covers about 650 of them
  * Textures themselves live in the separate video memory. */
-static const int RESERVE = 100 * MiB;
+static const int RESERVE = 148 * MiB;
 static const int HEAP_MIN = 64 * MiB;
 static const int HEAP_MAX = 256 * MiB;
 

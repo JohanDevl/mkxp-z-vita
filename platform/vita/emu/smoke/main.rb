@@ -22,7 +22,7 @@ check('set') { require 'set'; Set.new([1, 1, 2]).size == 2 }
 check('encodings') { "\x82\xA0".dup.force_encoding('Shift_JIS').encode('UTF-8') == 'あ' && "\xE9".dup.force_encoding('Windows-1252').encode('UTF-8') == 'é' }
 check('utf-16') { 'é'.encode('UTF-16LE').bytes == [0xE9, 0] }
 check('fiber') { f = Fiber.new { |x| 3.times { |i| x = Fiber.yield(x + i) }; :done }; [f.resume(1), f.resume(1), f.resume(1), f.resume(1)] == [1, 2, 3, :done] }
-check('200 fibers + gc') { fs = Array.new(200) { |i| Fiber.new { a = "s#{i}" * 50; Fiber.yield; a.size } }; fs.each(&:resume); GC.start; fs.each_with_index.all? { |f, i| f.resume == "s#{i}".size * 50 } }
+check('100 fibers + gc') { fs = Array.new(100) { |i| Fiber.new { a = "s#{i}" * 50; Fiber.yield; a.size } }; fs.each(&:resume); GC.start; fs.each_with_index.all? { |f, i| f.resume == "s#{i}".size * 50 } }
 check('enumerator next') { e = [1, 2, 3].each; [e.next, e.next, e.next] == [1, 2, 3] }
 check('thread') { Thread.new { sleep 0.01; 42 }.value == 42 }
 check('deep recursion raises') { def rec(n) = rec(n + 1); begin; rec(0); false; rescue SystemStackError; true; end }
@@ -56,7 +56,7 @@ check('big tileset 256x8192') { b = Bitmap.new(256, 8192); b.fill_rect(0, 8000, 
 check('300 bitmaps') { a = Array.new(300) { Bitmap.new(64, 64) }; a.each { |b| b.fill_rect(b.rect, Color.new(5, 6, 7)) }; r = a.last.get_pixel(1, 1).blue == 7; a.each(&:dispose); r }
 check('snap_to_bitmap') { Graphics.snap_to_bitmap.width == Graphics.width }
 check('audio se wav') { Audio.se_play('Audio/SE/beep', 80, 100); true }
-check('audio bgm ogg') { Audio.bgm_play('Audio/BGM/tone', 80, 100); 20.times { Graphics.update }; Audio.bgm_pos > 0 }
+check('audio bgm ogg') { t = System.uptime; Audio.bgm_play('Audio/BGM/tone', 80, 100); n = 0; (Graphics.update; n += 1) while Audio.bgm_pos <= 0 && n < 200; System.puts(format('TEST bgm started after %d frames, %.2f s, pos %.2f', n, System.uptime - t, Audio.bgm_pos)); a = Audio.bgm_pos; 40.times { Graphics.update }; b = Audio.bgm_pos; System.puts(format('TEST bgm advanced %.2f s in 40 frames', b - a)); n < 200 && b > a }
 check('audio fade') { Audio.bgm_fade(200); 5.times { Graphics.update }; Audio.bgm_play('Audio/BGM/tone', 60, 100); true }
 System.puts("TEST summary: #{$fails} failure(s)")
 
