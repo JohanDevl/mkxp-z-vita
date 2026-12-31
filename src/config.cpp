@@ -26,9 +26,18 @@
 #include "system/system.h"
 
 
+#ifdef __vita__
+#include "vita/vita-paths.h"
+#endif
+
 namespace json = json5pp;
 
 std::string prefPath(const char *org, const char *app) {
+#ifdef __vita__
+    /* Saves live next to the games instead of SDL's ux0:data/<title>. */
+    (void)org;
+    return vitaSaveFolder(app);
+#endif
     char *path = SDL_GetPrefPath(org, app);
     if (!path)
         return std::string("");
@@ -139,7 +148,13 @@ void Config::read(int argc, char *argv[]) {
         {"winResizable", true},
         {"fullscreen", false},
         {"fixedAspectRatio", true},
+#ifdef __vita__
+        // 512x384 fills the panel's height at 1.417x: with nearest neighbour
+        // some pixels are twice as wide as others.
+        {"smoothScaling", 1},
+#else
         {"smoothScaling", 0},
+#endif
         {"smoothScalingDown", 0},
         {"bitmapSmoothScaling", 0},
         {"bitmapSmoothScalingDown", 0},
@@ -196,6 +211,7 @@ void Config::read(int argc, char *argv[]) {
         {"RTP", json::array({})},
         {"patches", json::array({})},
         {"fontSub", json::array({})},
+        {"fontSizeMethod", 0},
         {"fontScale", 0.0f},
         {"fontKerning", true},
         {"fontHinting", 3}, // TTF_HINTING_NONE
@@ -351,10 +367,22 @@ try { exp } catch (...) {}
     for (std::string & fontSub : fontSubs)
         std::transform(fontSub.begin(), fontSub.end(), fontSub.begin(),
             [](unsigned char c) { return std::tolower(c); });
+    SET_OPT(fontSizeMethod, integer);
     SET_OPT(fontScale, number);
     SET_OPT(fontKerning, boolean);
     SET_OPT(fontHinting, integer);
     SET_OPT(fontHeightReporting, integer);
+    
+    if (fontSizeMethod == 0) {
+        /* RGSS1 games written before October 2025 (Pokémon Essentials up to
+         * v21.1) chose their font sizes against the classic formula. One made
+         * for the current engine says so by setting fontHeightReporting. */
+        const auto &gameConf = baseConf.as_object();
+        const bool classic = rgssVersion == 1 && gameConf.find("fontHeightReporting") == gameConf.end();
+        fontSizeMethod = classic ? 1 : 2;
+        if (classic)
+            fontHeightReporting = 1;
+    }
     SET_OPT(fontOutlineCrop, boolean);
     fillStringVec(opts["rubyLoadpath"], rubyLoadpaths);
     

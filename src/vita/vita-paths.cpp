@@ -14,6 +14,7 @@
 #include "vita-paths.h"
 
 #include <dirent.h>
+#include <string.h>
 #include <sys/stat.h>
 
 #include <fstream>
@@ -116,6 +117,23 @@ std::string vitaResolveGameFolder() {
         game = "app0:/";
 
     return game;
+}
+
+std::string vitaSaveFolder(const std::string &title) {
+    std::string name;
+    for (char c : title)
+        /* What exFAT refuses, plus the device separator. */
+        name += ((unsigned char)c < 0x20 || strchr("\\/:*?\"<>|", c)) ? '_' : c;
+    /* Trailing dots and spaces are dropped by the file system. */
+    while (!name.empty() && (name.back() == '.' || name.back() == ' '))
+        name.pop_back();
+    if (name.empty())
+        name = "game";
+
+    vitaEnsureDataLayout();
+    const std::string dir = std::string(MKXPZ_VITA_DATA_ROOT "/saves/") + name;
+    mkdir(dir.c_str(), 0777);
+    return dir + "/";
 }
 
 #endif /* __vita__ */

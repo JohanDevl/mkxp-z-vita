@@ -145,6 +145,7 @@ struct SharedFontStatePrivate
      * empty/invalid family is requested */
     std::string defaultFamily;
 
+	int fontSizeMethod;
 	float fontScale;
 	bool fontKerning;
 	int fontHinting;
@@ -169,10 +170,11 @@ SharedFontState::SharedFontState(const Config &conf)
 		p->subs.insert(from, to);
 	}
 	
+	p->fontSizeMethod = conf.fontSizeMethod;
 	p->fontScale = conf.fontScale;
 	if (p->fontScale < 0.1f)
 	{
-		p->fontScale = 1.0f;
+		p->fontScale = p->fontSizeMethod == 1 ? 0.9f : 1.0f;
 	}
 	p->fontKerning = conf.fontKerning;
 	p->fontHinting = conf.fontHinting;
@@ -610,7 +612,7 @@ TTF_Font *SharedFontState::getFont(std::string family,
 	{
 		FT_Face face = TTF_FONT_TO_FT_FACE(font);
 		/* This is should always be true, but we may as well check... */
-		if (FT_IS_SCALABLE( face ))
+		if (FT_IS_SCALABLE( face ) && p->fontSizeMethod != 1)
 		{
 			if (ppem == 0)
 			{
@@ -629,7 +631,8 @@ TTF_Font *SharedFontState::getFont(std::string family,
 				font = 0;
 			}
 		} else {
-			/* Someone must have renamed a non-scalable font file to ttf or otf.
+			/* The classic mkxp method (fontSizeMethod 1), or someone must have
+			 * renamed a non-scalable font file to ttf or otf.
 			 * Wine has a scaling setup for these, but I'll just fall back to
 			 * the mkxp method for now. */
 			if (ppem == 0)

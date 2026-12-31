@@ -75,7 +75,17 @@ std::string filesystemImpl::getCurrentDirectory() {
 std::string filesystemImpl::normalizePath(const char *path, bool preferred, bool absolute) {
     fs::path stdPath(path);
     
-    if (!stdPath.is_absolute() && absolute) {
+#ifdef __vita__
+    /* "ux0:data/..." has no leading slash, so ghc calls it relative and
+     * would glue it behind the current directory. */
+    const std::string pathStr(path);
+    const size_t colon = pathStr.find(':');
+    const bool hasDevice = colon != std::string::npos && colon < pathStr.find('/');
+#else
+    const bool hasDevice = false;
+#endif
+
+    if (!stdPath.is_absolute() && !hasDevice && absolute) {
         std::error_code ec;
         fs::path cwd = fs::current_path(ec);
         if (!ec)

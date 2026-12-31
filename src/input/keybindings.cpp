@@ -108,8 +108,16 @@ static const CtrlBindingData defaultCtrlBindings[] =
 	{ SDL_CONTROLLER_BUTTON_B, Input::B  },
 	{ SDL_CONTROLLER_BUTTON_A, Input::C },
 	{ SDL_CONTROLLER_BUTTON_Y, Input::X  },
+#ifdef __vita__
+	/* No stick buttons on the console. Essentials opens the pause menu
+	 * with A and the ready menu with Z; the page keys X/Y have no better
+	 * place than triangle and the right stick. */
+	{ SDL_CONTROLLER_BUTTON_START, Input::A },
+	{ SDL_CONTROLLER_BUTTON_BACK, Input::Z },
+#else
 	{ SDL_CONTROLLER_BUTTON_LEFTSTICK, Input::Y  },
 	{ SDL_CONTROLLER_BUTTON_RIGHTSTICK, Input::Z },
+#endif
 	{ SDL_CONTROLLER_BUTTON_LEFTSHOULDER, Input::L  },
 	{ SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, Input::R  },
     
@@ -156,6 +164,10 @@ BDescVec genDefaultBindings(const Config &conf)
 	addAxisBinding(d, SDL_CONTROLLER_AXIS_LEFTX, Positive, Input::Right);
 	addAxisBinding(d, SDL_CONTROLLER_AXIS_LEFTY, Negative, Input::Up   );
 	addAxisBinding(d, SDL_CONTROLLER_AXIS_LEFTY, Positive, Input::Down );
+#ifdef __vita__
+	addAxisBinding(d, SDL_CONTROLLER_AXIS_RIGHTY, Negative, Input::X );
+	addAxisBinding(d, SDL_CONTROLLER_AXIS_RIGHTY, Positive, Input::Y );
+#endif
 
 	return d;
 }

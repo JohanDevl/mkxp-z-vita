@@ -35,6 +35,10 @@ bool vitaIsGameFolder(const std::string &dir);
  * Never returns an empty string. */
 std::string vitaResolveGameFolder();
 
+/* Creates and returns "ux0:data/RPGPlayer/saves/<title>/", the folder
+ * behind System.data_directory (saves, key bindings, user mkxp.json). */
+std::string vitaSaveFolder(const std::string &title);
+
 #endif /* __vita__ */
 
 #endif /* MKXPZ_VITA_PATHS_H */

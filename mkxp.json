@@ -428,10 +428,21 @@
     //     "Times New Roman>Liberation Serif",
     // ],
 
+    // How a font size becomes a pixel size.
+    // 0: Automatic: 1 for RGSS1 games whose mkxp.json does not set
+    //    fontHeightReporting, 2 otherwise
+    // 1: The classic mkxp method, size * 0.9. Pokémon Essentials games up to
+    //    v21.1 were made with it. Also sets fontHeightReporting to 1 when
+    //    chosen automatically.
+    // 2: RGSS's method, from the metrics of the font
+    // (default: 0)
+    //
+    // "fontSizeMethod": 0,
+
     // Scales the sizes of all fonts.
     // If you think text tends to be too large or too small,
     // try fiddling with this.
-    // (default: 1.0)
+    // (default: 0.9 with fontSizeMethod 1, 1.0 otherwise)
     // "fontScale": 1.0,
 
     // Kerning adjusts the spacing between individual letters or characters.
