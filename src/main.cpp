@@ -55,6 +55,8 @@
 #include <psp2/sysmodule.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/power.h>
+#include <psp2/kernel/processmgr.h>
+#include "vita/vita-msgbox.h"
 #include <taihen.h>
 #include <stdarg.h>
 #include "vita/vita-mem.h"
@@ -76,6 +78,7 @@ void vitaBootLog(const char *msg) {
     /* Closed after every line: a crash must not lose the last ones. */
     FILE *f = fopen("ux0:data/RPGPlayer/boot.log", "a");
     if (f) {
+        fprintf(f, "[%7.2f] ", sceKernelGetProcessTimeWide() / 1e6);
         fputs(msg, f);
         fputc('\n', f);
         fclose(f);
@@ -239,6 +242,16 @@ int rgssThreadFun(void *userdata) {
   VITA_BOOTLOG("rgss: SharedState ok, starting scripts");
 #ifdef __vita__
   vitaLogMemory("engine ready");
+  if (!vitaHasExtendedMemory()) {
+    try {
+      vitaShowMessageBox("The console did not grant the extended memory. "
+                         "Small games can run, large ones will run out of memory.\n\n"
+                         "To fix it, install mkxp-z.vpk with VitaShell: the setting is read when a VPK is installed, "
+                         "not when its files are copied. Games and saves are kept.");
+    } catch (const Exception &exc) {
+      Debug() << exc.msg;
+    }
+  }
 #endif
 
   /* Start script execution */

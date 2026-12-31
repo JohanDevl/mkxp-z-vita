@@ -83,6 +83,11 @@ extern "C" void __wrap__init_vita_heap(void) {
     __real__init_vita_heap();
 }
 
+/* 256 MiB without it, 365 with it, minus the program. */
+bool vitaHasExtendedMemory() {
+    return freeAtStart > 290 * MiB;
+}
+
 extern void vitaBootLog(const char *msg);
 
 void vitaLogMemory(const char *when) {

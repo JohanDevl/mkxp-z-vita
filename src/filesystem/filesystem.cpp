@@ -32,6 +32,9 @@
 #include "sharedstate.h"
 #ifdef __vita__
 #include "vita/vita-names.h"
+#include "vita/vita-progress.h"
+#include <psp2/io/dirent.h>
+#include <psp2/io/stat.h>
 #include <sys/stat.h>
 #endif
 
@@ -484,11 +487,88 @@ static bool composeNames(const std::vector<std::string> &paths) {
 }
 #endif
 
+#ifdef __vita__
+/* PhysFS asks for the type of every entry with a lookup of its own, and the
+ * console spends minutes on that for the 16000 files of a game. Reading a
+ * folder already gives the types. */
+static void scanFolder(CacheEnumData &data, const std::string &native, const std::string &dir) {
+  if (shState && shState->rtData().rqTerm)
+    throw Exception(Exception::MKXPError, "Game close requested. Aborting path cache enumeration.");
+
+  const SceUID handle = sceIoDopen(native.c_str());
+  if (handle < 0)
+    return;
+
+  std::string lowerDir = dir;
+  strTolower(lowerDir);
+  std::vector<std::string> &list = data.p->fileLists[lowerDir];
+  std::vector<std::string> folders;
+
+  SceIoDirent entry;
+  memset(&entry, 0, sizeof(entry));
+  while (sceIoDread(handle, &entry) > 0) {
+    const std::string name = entry.d_name;
+    const bool isFolder = SCE_S_ISDIR(entry.d_stat.st_mode);
+    memset(&entry, 0, sizeof(entry));
+
+    /* "._x" is what macOS leaves next to x */
+    if (name == "." || name == ".." || !name.compare(0, 2, "._"))
+      continue;
+
+    const std::string path = dir.empty() ? name : dir + "/" + name;
+    if (vitaComposeName(name) != name)
+      data.decomposed.push_back(path);
+
+    if (isFolder) {
+      folders.push_back(name);
+      continue;
+    }
+
+    std::string lowerName = name, lowerPath = path;
+    strTolower(lowerName);
+    strTolower(lowerPath);
+    if (!data.p->pathCache.contains(lowerPath)) {
+      list.push_back(lowerName);
+      data.p->pathCache.insert(lowerPath, path);
+    }
+    vitaProgressStep();
+  }
+  sceIoDclose(handle);
+
+  for (const std::string &name : folders)
+    scanFolder(data, native + "/" + name, dir.empty() ? name : dir + "/" + name);
+}
+
+/* False when something other than a plain folder is mounted */
+static bool scanSearchPath(CacheEnumData &data) {
+  std::vector<std::string> roots;
+  bool plain = true;
+
+  char **paths = PHYSFS_getSearchPath();
+  for (char **it = paths; it && *it; ++it) {
+    SceIoStat stat;
+    const char *mount = PHYSFS_getMountPoint(*it);
+    if (sceIoGetstat(*it, &stat) < 0 || !SCE_S_ISDIR(stat.st_mode) || !mount || strcmp(mount, "/"))
+      plain = false;
+    roots.push_back(*it);
+  }
+  PHYSFS_freeList(paths);
+
+  if (plain)
+    for (const std::string &root : roots)
+      scanFolder(data, root, "");
+  return plain;
+}
+#endif
+
 void FileSystem::createPathCache() {
   Debug() << "Loading path cache...";
 
   CacheEnumData data(p);
   data.fileLists.push(&p->fileLists[""]);
+#ifdef __vita__
+  if (!scanSearchPath(data))
+#endif
   PHYSFS_enumerate("", cacheEnumCB, &data);
 
   p->havePathCache = true;

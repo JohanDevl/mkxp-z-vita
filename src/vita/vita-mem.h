@@ -20,6 +20,9 @@ void vitaLogMemory(const char *when);
 /* Logs the memory state when operator new fails. */
 void vitaInstallMemoryHandler();
 
+/* Whether the budget asked for with ATTRIBUTE2 was there at the start. */
+bool vitaHasExtendedMemory();
+
 /* Cheap enough for every frame: logs each time the heap has grown by
  * another 16 MiB. */
 void vitaTrackMemory();

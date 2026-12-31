@@ -9,7 +9,9 @@ strategy and decision register live in the parent project:
 
 The console needs taiHEN/HENkaku with unsafe homebrew enabled.
 
-1. Install `mkxp-z.vpk`.
+1. Install `mkxp-z.vpk` with VitaShell. Copying its files over an older install is
+   not enough: the console then keeps the old memory budget, 109 MiB smaller, and
+   large games do not fit. The engine says so at the start.
 2. Extract `ruby-stdlib.zip` and copy its `ruby` folder to `ux0:data/RPGPlayer/ruby/`.
    Replace the old one when the VPK is updated: both come from the same build.
 3. Copy the PVR_PSP2 v3.9 modules (`libGLESv2.suprx`, `libIMGEGL.suprx`,

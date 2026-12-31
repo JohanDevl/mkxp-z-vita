@@ -135,6 +135,7 @@ RB_METHOD(mkxpCpuCount);
 RB_METHOD(mkxpSystemMemory);
 RB_METHOD(mkxpReloadPathCache);
 #ifdef __vita__
+#include "vita/vita-progress.h"
 void vitaLogMemory(const char *when);
 RB_METHOD(mkxpLogMemory);
 #endif
@@ -1064,6 +1065,9 @@ static void runRMXPScripts(BacktraceData &btData) {
             if (shState->rtData().rqTerm)
                 break;
             
+#ifdef __vita__
+            vitaProgressScripts((int)i, (int)scriptCount);
+#endif
             VALUE script = rb_ary_entry(scriptArray, i);
             VALUE scriptDecoded = rb_ary_entry(script, 3);
             VALUE string =
@@ -1126,6 +1130,9 @@ static void runRMXPScripts(BacktraceData &btData) {
 static void showExc(VALUE exc, const BacktraceData &btData) {
     VALUE bt = rb_funcall2(exc, rb_intern("backtrace"), 0, NULL);
     VALUE msg = rb_funcall2(exc, rb_intern("message"), 0, NULL);
+    /* NoMemoryError is raised without one: there was no memory for it */
+    if (!RB_TYPE_P(bt, RUBY_T_ARRAY) || RARRAY_LEN(bt) == 0)
+        bt = rb_ary_new_from_args(1, rb_str_new_cstr("(no backtrace):0:"));
     VALUE bt0 = rb_ary_entry(bt, 0);
     VALUE name = rb_class_path(rb_obj_class(exc));
     
