@@ -4229,9 +4229,11 @@ void Bitmap::releaseResources()
 
     if (p->megaSurface)
         SDL_FreeSurface(p->megaSurface);
+    /* The copy that getPixel & co. leave behind; the texture is still there. */
     if (p->surface)
         SDL_FreeSurface(p->surface);
-    else if (p->animation.enabled) {
+    
+    if (p->animation.enabled) {
         p->animation.enabled = false;
         p->animation.playing = false;
         for (TEXFBO &tex : p->animation.frames)
