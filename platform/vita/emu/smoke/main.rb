@@ -57,8 +57,23 @@ check('300 bitmaps') { a = Array.new(300) { Bitmap.new(64, 64) }; a.each { |b| b
 check('snap_to_bitmap') { Graphics.snap_to_bitmap.width == Graphics.width }
 check('audio se wav') { Audio.se_play('Audio/SE/beep', 80, 100); true }
 check('audio bgm ogg') { t = System.uptime; Audio.bgm_play('Audio/BGM/tone', 80, 100); n = 0; (Graphics.update; n += 1) while Audio.bgm_pos <= 0 && n < 200; System.puts(format('TEST bgm started after %d frames, %.2f s, pos %.2f', n, System.uptime - t, Audio.bgm_pos)); a = Audio.bgm_pos; 40.times { Graphics.update }; b = Audio.bgm_pos; System.puts(format('TEST bgm advanced %.2f s in 40 frames', b - a)); n < 200 && b > a }
+def plays?(name)
+  Audio.bgm_play(name, 80, 100)
+  n = 0
+  (Graphics.update; n += 1) while Audio.bgm_pos <= 0 && n < 200
+  System.puts("TEST #{name} started after #{n} frames")
+  n < 200
+end
+check('audio bgm wav') { plays?('Audio/BGM/wave') }
+check('audio bgm mp3') { plays?('Audio/ME/jingle') }
+check('audio bgm midi') { !File.exist?('soundfont.sf2') || plays?('Audio/BGM/song') }
+check('audio me') { Audio.me_play('Audio/ME/jingle', 80, 100); 10.times { Graphics.update }; Audio.me_stop; true }
+check('jpg') { b = Bitmap.new('Graphics/Pictures/photo'); b.width == 64 && b.get_pixel(5, 5).alpha == 255 }
+check('gif') { b = Bitmap.new('Graphics/Pictures/anim'); b.animated? && b.frame_count == 10 }
 check('audio fade') { Audio.bgm_fade(200); 5.times { Graphics.update }; Audio.bgm_play('Audio/BGM/tone', 60, 100); true }
 System.puts("TEST summary: #{$fails} failure(s)")
+print('Message à confirmer avec croix : ' + 'un texte assez long pour passer à la ligne. ' * 3)
+System.puts('TEST message closed')
 
 # --- a map like scene
 Graphics.resize_screen(512, 384)

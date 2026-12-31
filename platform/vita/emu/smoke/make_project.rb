@@ -51,8 +51,22 @@ end
 wav("#{out}/Audio/SE/beep.wav", 0.3, 880)
 wav("#{out}/Audio/BGM/tone.wav", 4, 440)
 
+# The other formats games ship
+midi = [[0, 0xC0, 0], [0, 0x90, 60, 100], [96, 0x80, 60, 0], [0, 0x90, 67, 100], [120, 0x80, 67, 0], [0, 0xFF, 0x2F, 0]].flatten.pack('C*') * 1
+File.binwrite("#{out}/Audio/BGM/song.mid", 'MThd' + [6, 0, 1, 48].pack('Nn3') + 'MTrk' + [midi.bytesize].pack('N') + midi)
+FileUtils.mkdir_p("#{out}/Audio/ME")
+ff = ->(*a) { system('ffmpeg', '-loglevel', 'error', '-y', *a) or abort 'ffmpeg is needed' }
+ff['-i', "#{out}/Audio/BGM/tone.wav", '-c:a', 'libvorbis', '-ac', '2', "#{out}/Audio/BGM/tone.ogg"]
+ff['-i', "#{out}/Audio/BGM/tone.wav", '-c:a', 'libmp3lame', "#{out}/Audio/ME/jingle.mp3"]
+FileUtils.mv("#{out}/Audio/BGM/tone.wav", "#{out}/Audio/BGM/wave.wav")
+ff['-f', 'lavfi', '-i', 'testsrc=size=64x48:rate=10:duration=1', "#{out}/Graphics/Pictures/anim.gif"]
+ff['-f', 'lavfi', '-i', 'testsrc=size=64x48', '-frames:v', '1', "#{out}/Graphics/Pictures/photo.jpg"]
+# Optional: any .sf2, for the MIDI check
+FileUtils.cp(ARGV[1], "#{out}/soundfont.sf2") if ARGV[1]
+
 main = File.read(File.join(__dir__, 'main.rb'))
 File.binwrite("#{out}/Data/Scripts.rxdata", Marshal.dump([[1, 'Main', Zlib::Deflate.deflate(main)]]))
 File.write("#{out}/Game.ini", "[Game]\r\nLibrary=RGSS104E.dll\r\nScripts=Data\\Scripts.rxdata\r\nTitle=Vita smoke test\r\n")
 # With a BOM, like files saved on Windows
-File.write("#{out}/mkxp.json", "\uFEFF{\n  // comment\n  \"rgssVersion\": 1,\n  \"defScreenW\": 512,\n  \"defScreenH\": 384,\n  \"vsync\": true,\n}\n")
+font = ARGV[1] ? %(  "midiSoundFont": "soundfont.sf2",\n) : ''
+File.write("#{out}/mkxp.json", %(\uFEFF{\n  // comment\n  "rgssVersion": 1,\n  "defScreenW": 512,\n  "defScreenH": 384,\n  "vsync": true,\n#{font}}\n))
