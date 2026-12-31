@@ -61,6 +61,7 @@ ff['-i', "#{out}/Audio/BGM/tone.wav", '-c:a', 'libmp3lame', "#{out}/Audio/ME/jin
 FileUtils.mv("#{out}/Audio/BGM/tone.wav", "#{out}/Audio/BGM/wave.wav")
 ff['-f', 'lavfi', '-i', 'testsrc=size=64x48:rate=10:duration=1', "#{out}/Graphics/Pictures/anim.gif"]
 ff['-f', 'lavfi', '-i', 'testsrc=size=64x48', '-frames:v', '1', "#{out}/Graphics/Pictures/photo.jpg"]
+ff['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10:duration=3', "#{out}/Graphics/Pictures/long.gif"]
 # Optional: any .sf2, for the MIDI check
 FileUtils.cp(ARGV[1], "#{out}/soundfont.sf2") if ARGV[1]
 

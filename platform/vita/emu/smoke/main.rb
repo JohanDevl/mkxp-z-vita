@@ -70,6 +70,15 @@ check('audio bgm midi') { !File.exist?('soundfont.sf2') || plays?('Audio/BGM/son
 check('audio me') { Audio.me_play('Audio/ME/jingle', 80, 100); 10.times { Graphics.update }; Audio.me_stop; true }
 check('jpg') { b = Bitmap.new('Graphics/Pictures/photo'); b.width == 64 && b.get_pixel(5, 5).alpha == 255 }
 check('gif') { b = Bitmap.new('Graphics/Pictures/anim'); b.animated? && b.frame_count == 10 }
+check('long gif, decoded while it plays') do
+  b = Bitmap.new('Graphics/Pictures/long')
+  look = ->(i) { b.goto_and_stop(i); s = Sprite.new; s.bitmap = b; Graphics.update; r = Graphics.snap_to_bitmap.raw_data.hash; s.dispose; r }
+  first, tenth, last = look[0], look[10], look[29]
+  c = b.clone
+  r = b.frame_count == 30 && [first, tenth, last].uniq.size == 3 && look[0] == first && look[10] == tenth && c.frame_count == 30
+  b.dispose; c.dispose
+  r
+end
 check('audio fade') { Audio.bgm_fade(200); 5.times { Graphics.update }; Audio.bgm_play('Audio/BGM/tone', 60, 100); true }
 System.puts("TEST summary: #{$fails} failure(s)")
 print('Message à confirmer avec croix : ' + 'un texte assez long pour passer à la ligne. ' * 3)

@@ -156,6 +156,45 @@ static void gif_bitmap_modified(void *bitmap)
 
 // --------------------
 
+/* An animated GIF that is decoded while it plays, into one texture. All of the
+ * frames at once are too much for the Vita: a title screen of 117 frames needs
+ * 88 MiB, first of main and then of video memory. */
+struct GifStream
+{
+    gif_animation *gif;
+    unsigned char *data;
+    int shown;
+    
+    GifStream(gif_animation *gif, unsigned char *data)
+    : gif(gif), data(data), shown(-1)
+    {}
+    
+    ~GifStream()
+    {
+        gif_finalise(gif);
+        delete gif;
+        delete[] data;
+    }
+    
+    /* Frames build on the previous ones */
+    void decode(int frame)
+    {
+        for (int i = frame < shown ? 0 : shown + 1; i <= frame; ++i)
+            gif_decode_frame(gif, i);
+        shown = frame;
+    }
+    
+    void show(int frame, TEXFBO &obj)
+    {
+        if (frame == shown)
+            return;
+        
+        decode(frame);
+        TEX::bind(obj.tex);
+        TEX::uploadSubImage(0, 0, obj.width, obj.height, gif->frame_image, GL_RGBA);
+    }
+};
+
 struct BitmapPrivate
 {
     Bitmap *self;
@@ -169,6 +208,8 @@ struct BitmapPrivate
         bool needsReset;
         bool loop;
         std::vector<TEXFBO> frames;
+        /* When set, all of the frames are the same object */
+        GifStream *stream;
         float fps;
         int lastFrame;
         double startTime, playTime;
@@ -186,7 +227,28 @@ struct BitmapPrivate
         
         inline TEXFBO &currentFrame() {
             int i = currentFrameI();
+            if (stream)
+                stream->show(std::min(i, (int)frames.size() - 1), frames[0]);
             return frames[i];
+        }
+        
+        /* Turns a stream into separate frames, to edit or copy them */
+        void unstream() {
+            if (!stream)
+                return;
+            
+            std::vector<TEXFBO> separate;
+            for (size_t i = 0; i < frames.size(); ++i) {
+                stream->decode((int)i);
+                TEXFBO obj = shState->texPool().request(width, height);
+                TEX::bind(obj.tex);
+                TEX::uploadImage(width, height, stream->gif->frame_image, GL_RGBA);
+                separate.push_back(obj);
+            }
+            shState->texPool().release(frames[0]);
+            frames = separate;
+            delete stream;
+            stream = nullptr;
         }
         
         inline void play() {
@@ -270,6 +332,7 @@ struct BitmapPrivate
     {
         format = SDL_AllocFormat(SDL_PIXELFORMAT_ABGR8888);
         
+        animation.stream = nullptr;
         animation.width = 0;
         animation.height = 0;
         animation.enabled = false;
@@ -668,6 +731,30 @@ Bitmap::Bitmap(const char *filename)
         if (fcount > fcount_partial) {
             Debug() << "Non-fatal error reading" << filename << ": Only decoded" << fcount_partial << "out of" << fcount << "frames";
         }
+#ifdef __vita__
+        if ((int64_t)fcount_partial * p->animation.width * p->animation.height * 4 > 4 * 1024 * 1024) {
+            TEXFBO texfbo;
+            try {
+                texfbo = shState->texPool().request(p->animation.width, p->animation.height);
+            }
+            catch (const Exception &e)
+            {
+                gif_finalise(handler.gif);
+                delete handler.gif;
+                delete[] handler.gif_data;
+                delete p;
+                throw e;
+            }
+            
+            TEX::bind(texfbo.tex);
+            TEX::uploadImage(p->animation.width, p->animation.height, handler.gif->frame_image, GL_RGBA);
+            p->animation.frames.assign(fcount_partial, texfbo);
+            p->animation.stream = new GifStream(handler.gif, handler.gif_data);
+            p->animation.stream->shown = 0;
+            p->addTaintedArea(rect());
+            return;
+        }
+#endif
         for (int i = 0; i < fcount_partial; i++) {
             if (i > 0) {
                 int status = gif_decode_frame(handler.gif, i);
@@ -3676,6 +3763,8 @@ int Bitmap::addFrame(Bitmap &source, int position)
         throw Exception(Exception::MKXPError, "Animations with varying dimensions are not supported (%ix%i vs %ix%i)",
                         source.width(), source.height(), width(), height());
     
+    p->animation.unstream();
+    
     TEXFBO newframe = shState->texPool().request(source.width(), source.height());
     
     // Convert the bitmap into an animated bitmap if it isn't already one
@@ -3736,6 +3825,8 @@ void Bitmap::removeFrame(int position) {
         Debug() << "BUG: High-res Bitmap removeFrame not implemented";
     }
 
+    p->animation.unstream();
+    
     int pos = (position < 0) ? (int)p->animation.frames.size() - 1 : clamp(position, 0, (int)(p->animation.frames.size() - 1));
     shState->texPool().release(p->animation.frames[pos]);
     p->animation.frames.erase(p->animation.frames.begin() + pos);
@@ -3822,6 +3913,8 @@ std::vector<TEXFBO> &Bitmap::getFrames() const
         Debug() << "BUG: High-res Bitmap getFrames not implemented";
     }
 
+    p->animation.unstream();
+    
     return p->animation.frames;
 }
 
@@ -4238,6 +4331,10 @@ void Bitmap::releaseResources()
     if (p->animation.enabled) {
         p->animation.enabled = false;
         p->animation.playing = false;
+        if (p->animation.stream) {
+            p->animation.frames.resize(1);
+            delete p->animation.stream;
+        }
         for (TEXFBO &tex : p->animation.frames)
             shState->texPool().release(tex);
     }

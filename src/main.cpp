@@ -675,6 +675,11 @@ int main(int argc, char *argv[]) {
     SDL_SetHint(SDL_HINT_THREAD_STACK_SIZE, "8388608");
 #endif
     SDL_Thread *rgssThread = SDL_CreateThread(rgssThreadFun, "rgss", &rtData);
+#ifdef __vita__
+    /* The hint applies to every later thread as well. The music, sound and
+     * fade threads only decode audio, and there can be half a dozen. */
+    SDL_SetHint(SDL_HINT_THREAD_STACK_SIZE, "524288");
+#endif
 
     /* Start event processing */
     eventThread.process(rtData);
