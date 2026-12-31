@@ -1,0 +1,2097 @@
+diff --git a/vita3k/CMakeLists.txt b/vita3k/CMakeLists.txt
+index a364b3c..26a7bd7 100644
+--- a/vita3k/CMakeLists.txt
++++ b/vita3k/CMakeLists.txt
+@@ -38,7 +38,9 @@ if(NOT MSVC)
+ 	add_compile_options(-Wformat -Werror=format-security)
+ endif()
+ 
+-if(NOT ANDROID)
++option(VITA3K_HEADLESS "Build without the Qt interface, the SDL frontend only" OFF)
++
++if(NOT ANDROID AND NOT VITA3K_HEADLESS)
+ 	include(${CMAKE_SOURCE_DIR}/cmake/qt6.cmake)
+ endif()
+ 
+@@ -57,7 +59,7 @@ add_subdirectory(display)
+ add_subdirectory(features)
+ add_subdirectory(glutil)
+ add_subdirectory(updater)
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT VITA3K_HEADLESS)
+ 	add_subdirectory(gui-qt)
+ endif()
+ add_subdirectory(gxm)
+@@ -145,14 +147,17 @@ if(WIN32)
+ endif()
+ 
+ target_link_libraries(vita3k PRIVATE app audio cheat compat config ctrl dialog display ime lang gdbstub gxm io miniz modules motion packages patch renderer sdl-frontend shader touch util psvpfsparser)
+-if(NOT ANDROID)
++if(VITA3K_HEADLESS)
++	target_compile_definitions(vita3k PRIVATE VITA3K_HEADLESS)
++	target_link_libraries(vita3k PRIVATE SDL3::SDL3 pugixml::pugixml)
++elseif(NOT ANDROID)
+ 	target_link_libraries(vita3k PRIVATE gui-qt)
+ endif()
+ if(USE_DISCORD_RICH_PRESENCE)
+ 	target_link_libraries(vita3k PRIVATE discord-rpc)
+ endif()
+ 
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT VITA3K_HEADLESS)
+ 	file(GLOB VITA3K_QT_TS_FILES CONFIGURE_DEPENDS
+ 		"${CMAKE_SOURCE_DIR}/i18n/qt/*.ts")
+ 	set(VITA3K_QT_QM_DIR "${CMAKE_BINARY_DIR}/qt_translations")
+@@ -367,7 +372,6 @@ elseif(LINUX)
+ 		TARGET vita3k
+ 		POST_BUILD
+ 		COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:vita3k>/data"
+-		COMMAND ${CMAKE_COMMAND} -E copy_directory "${VITA3K_QT_QM_DIR}" "$<TARGET_FILE_DIR:vita3k>/translations"
+ 		COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/shaders-builtin" "$<TARGET_FILE_DIR:vita3k>/shaders-builtin"
+ 		COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/icons" "$<TARGET_FILE_DIR:vita3k>/icons"
+ 		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/COPYING.txt" "$<TARGET_FILE_DIR:vita3k>/COPYING.txt"
+@@ -391,7 +395,6 @@ elseif(WIN32)
+ 		TARGET vita3k
+ 		POST_BUILD
+ 		COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/../data" "$<TARGET_FILE_DIR:vita3k>/data"
+-		COMMAND ${CMAKE_COMMAND} -E copy_directory "${VITA3K_QT_QM_DIR}" "$<TARGET_FILE_DIR:vita3k>/translations"
+ 		COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/shaders-builtin" "$<TARGET_FILE_DIR:vita3k>/shaders-builtin"
+ 		COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/icons" "$<TARGET_FILE_DIR:vita3k>/icons"
+ 		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/COPYING.txt" "$<TARGET_FILE_DIR:vita3k>/COPYING.txt"
+diff --git a/vita3k/cpu/src/dynarmic_cpu.cpp b/vita3k/cpu/src/dynarmic_cpu.cpp
+index 5b45679..22f94f1 100644
+--- a/vita3k/cpu/src/dynarmic_cpu.cpp
++++ b/vita3k/cpu/src/dynarmic_cpu.cpp
+@@ -94,7 +94,7 @@ public:
+     }
+ };
+ 
+-static constexpr bool LOG_INVALID_ACCESS = false;
++static constexpr bool LOG_INVALID_ACCESS = true;
+ 
+ // Why the JIT halts, as the mask Run() and Step() return
+ static constexpr Dynarmic::HaltReason HALT_STOP = Dynarmic::HaltReason::UserDefined1;
+@@ -144,6 +144,29 @@ public:
+                 LOG_CRITICAL("PC is 0x{:x}", pc);
+             else
+                 LOG_ERROR("Executing: {}", cpu.disassemble(pc, nullptr));
++            // The words of the stack that point into the app's code, for a symbolizer
++            std::string trace;
++            const uint32_t sp = cpu.get_sp();
++            for (uint32_t i = 0, found = 0; i < 4096 && found < 64; i++) {
++                if (!is_valid_addr_len(mem, sp + i * 4, 4))
++                    break;
++                const uint32_t word = *Ptr<uint32_t>(sp + i * 4).get(mem);
++                if (word >= 0x81000000 && word < 0x82000000 && (word & 1)) {
++                    trace += fmt::format(" 0x{:08x}", word - 1);
++                    found++;
++                }
++            }
++            LOG_ERROR("Stack code words:{}", trace);
++            // What the registers point at
++            for (int reg = 0; reg < 13; reg++) {
++                const uint32_t base = cpu.get_reg(reg) & ~3u;
++                if (base < 0x10000 || !is_valid_addr_len(mem, base, 64))
++                    continue;
++                std::string words;
++                for (uint32_t i = 0; i < 16; i++)
++                    words += fmt::format(" {:08x}", *Ptr<uint32_t>(base + i * 4).get(mem));
++                LOG_ERROR("[r{}]{}", reg, words);
++            }
+         } else if (!mem.invalid_access_logged.test_and_set()) {
+             LOG_ERROR("Invalid {} at 0x{:x} by thread {} (pc 0x{:x}). Set LOG_INVALID_ACCESS for full reports", access, addr, cpu.thread_id, pc);
+         } else {
+diff --git a/vita3k/ctrl/src/ctrl.cpp b/vita3k/ctrl/src/ctrl.cpp
+index 1825226..1843281 100644
+--- a/vita3k/ctrl/src/ctrl.cpp
++++ b/vita3k/ctrl/src/ctrl.cpp
+@@ -15,6 +15,7 @@
+ // with this program; if not, write to the Free Software Foundation, Inc.,
+ // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ 
++#include <atomic>
+ #include <ctrl/ctrl.h>
+ #include <ctrl/functions.h>
+ #include <ctrl/state.h>
+@@ -206,7 +207,18 @@ void refresh_controllers(CtrlState &state, EmuEnvState &emuenv) {
+     state.has_motion_support = found_gyro && found_accel;
+ }
+ 
++// Set by the control socket of the GLES HLE
++std::atomic<uint32_t> g_hle_buttons{ 0 };
++std::atomic<int> g_hle_lx{ 0 }, g_hle_ly{ 0 };
++
+ static void apply_keyboard(uint32_t *buttons, float axes[4], bool ext, EmuEnvState &emuenv) {
++    uint32_t injected = g_hle_buttons.load();
++    // The extended calls report the console's own triggers as L1 and R1
++    if (ext)
++        injected = (injected & ~(SCE_CTRL_L | SCE_CTRL_R)) | ((injected & SCE_CTRL_L) ? SCE_CTRL_L1 : 0) | ((injected & SCE_CTRL_R) ? SCE_CTRL_R1 : 0);
++    *buttons |= injected;
++    axes[0] += g_hle_lx.load() / 127.f;
++    axes[1] += g_hle_ly.load() / 127.f;
+     const auto &kb = emuenv.ctrl.keyboard_state;
+     const uint32_t kb_buttons = ext ? kb.buttons_ext : kb.buttons;
+ 
+diff --git a/vita3k/main.cpp b/vita3k/main.cpp
+index 02aeca9..f8405e2 100644
+--- a/vita3k/main.cpp
++++ b/vita3k/main.cpp
+@@ -23,11 +23,13 @@
+ #include <config/functions.h>
+ #include <config/version.h>
+ #include <emuenv/state.h>
++#ifndef VITA3K_HEADLESS
+ #include <gui-qt/gui_language.h>
+ #include <gui-qt/gui_settings.h>
+ #include <gui-qt/log_widget.h>
+ #include <gui-qt/main_window.h>
+ #include <gui-qt/persistent_settings.h>
++#endif
+ #include <io/state.h>
+ #include <modules/module_parent.h>
+ #include <packages/functions.h>
+@@ -40,9 +42,11 @@
+ #include <util/string_utils.h>
+ #include <util/sysinfo.h>
+ 
++#ifndef VITA3K_HEADLESS
+ #include <QApplication>
+ #include <QMessageBox>
+ #include <QSysInfo>
++#endif
+ 
+ #if USE_DISCORD
+ #include <app/discord.h>
+@@ -57,7 +61,9 @@
+ #include <tracy/Tracy.hpp>
+ #endif
+ 
++#ifndef VITA3K_HEADLESS
+ #include "gui-qt/qt_utils.h"
++#endif
+ 
+ #include <SDL3/SDL_cpuinfo.h>
+ #include <SDL3/SDL_gamepad.h>
+@@ -69,6 +75,7 @@
+ #include <optional>
+ 
+ int main(int argc, char *argv[]) {
++#ifndef VITA3K_HEADLESS
+ #ifdef __APPLE__
+     qputenv("QT_MTL_NO_TRANSACTION", "1");
+     qputenv("QT_MAC_NO_CONTAINER_LAYER", "1");
+@@ -76,6 +83,7 @@ int main(int argc, char *argv[]) {
+ 
+     QCoreApplication::setOrganizationName(QStringLiteral("Vita3K"));
+     QCoreApplication::setApplicationName(QStringLiteral("Vita3K"));
++#endif
+ 
+ #ifdef TRACY_ENABLE
+     ZoneScoped; // Tracy - Track main function scope
+@@ -88,7 +96,9 @@ int main(int argc, char *argv[]) {
+         fs::create_directories(root_paths.get_vita_fs_path());
+     }
+ 
++#ifndef VITA3K_HEADLESS
+     LogWidget::register_callback();
++#endif
+     if (logging::init(root_paths, true) != Success) {
+         return InitConfigFailed;
+     }
+@@ -166,20 +176,26 @@ int main(int argc, char *argv[]) {
+     }
+ 
+     // The SDL frontend runs without Qt, so it needs no display server
++#ifdef VITA3K_HEADLESS
++    cfg.frontend = Frontend::sdl;
++#else
+     std::optional<QApplication> qt_app;
+     if (cfg.frontend == Frontend::qt) {
+         qt_app.emplace(argc, argv);
+         gui::i18n::apply_ui_language(*qt_app, cfg.user_lang, emuenv.static_assets_path);
+     }
++#endif
+ 
+     std::error_code vita_fs_err;
+     fs::create_directories(cfg.get_vita_fs_path(), vita_fs_err);
+     if (vita_fs_err) {
+         LOG_ERROR("Cannot create the VitaFS folder {}: {}", cfg.get_vita_fs_path(), vita_fs_err.message());
++#ifndef VITA3K_HEADLESS
+         if (qt_app)
+             QMessageBox::critical(nullptr, "Error",
+                 QString("Cannot create the emulator storage folder:\n%1\n\n%2\n\nSet pref-path in config.yml to a folder you can write to, or remove that line to use the default folder.")
+                     .arg(gui::utils::to_qt_path(cfg.get_vita_fs_path()), QString::fromStdString(vita_fs_err.message())));
++#endif
+         return InitConfigFailed;
+     }
+ 
+@@ -202,6 +218,7 @@ int main(int argc, char *argv[]) {
+         SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, "1");
+         SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_JOY_CONS, "1");
+ 
++#ifndef VITA3K_HEADLESS
+         // The SDL frontend initializes SDL for each session itself
+         if (qt_app) {
+             std::atexit(SDL_Quit);
+@@ -213,10 +230,13 @@ int main(int argc, char *argv[]) {
+             if (!SDL_InitSubSystem(SDL_INIT_CAMERA))
+                 LOG_WARN("SDL camera initialisation failed, continuing without it: {}", SDL_GetError());
+         }
++#endif
+     }
+ 
+     LOG_INFO("{}", window_title);
++#ifndef VITA3K_HEADLESS
+     LOG_INFO("OS: {}", QSysInfo::prettyProductName().toStdString());
++#endif
+     LOG_INFO("CPU: {}", util::get_system_info());
+     LOG_INFO("Available ram memory: {} MiB", SDL_GetSystemRAM());
+ 
+@@ -226,8 +246,10 @@ int main(int argc, char *argv[]) {
+ 
+     if (!app::init(emuenv, cfg, root_paths)) {
+         LOG_ERROR("Emulated environment initialization failed.");
++#ifndef VITA3K_HEADLESS
+         if (qt_app)
+             QMessageBox::critical(nullptr, "Error", "Emulated environment initialization failed.");
++#endif
+         return 1;
+     }
+ 
+@@ -300,6 +322,7 @@ int main(int argc, char *argv[]) {
+         return exit_code;
+     }
+ 
++#ifndef VITA3K_HEADLESS
+     const QString gui_configs_dir = gui::utils::to_qt_path(emuenv.config_path / "gui-configs");
+     auto gui_settings = std::make_shared<GuiSettings>(gui_configs_dir, emuenv.static_assets_path / "data" / "gui-configs" / "custom-themes");
+     auto persistent_settings = std::make_shared<PersistentSettings>(gui_configs_dir);
+@@ -310,6 +333,8 @@ int main(int argc, char *argv[]) {
+     if (mainwindow.prompt_startup_warnings())
+         qt_app->exec();
+ 
++#endif
++
+ #ifdef _WIN32
+     CoUninitialize();
+ #endif
+diff --git a/vita3k/modules/CMakeLists.txt b/vita3k/modules/CMakeLists.txt
+index 74b3ef1..0b1bdeb 100644
+--- a/vita3k/modules/CMakeLists.txt
++++ b/vita3k/modules/CMakeLists.txt
+@@ -1,5 +1,6 @@
+ set(SOURCE_LIST
+ 	module_parent.cpp
++	PvrGles/PvrGles.cpp
+ 	SceAppMgr/SceAppMgr.cpp
+ 	SceAppMgr/SceSharedFb.cpp
+ 	SceAppUtil/SceAppUtil.cpp
+@@ -227,6 +228,7 @@ add_library(modules STATIC ${SOURCE_LIST})
+ target_include_directories(modules PUBLIC include)
+ target_include_directories(modules PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/taiHEN)
+ target_link_libraries(modules PRIVATE app audio camera cheat codec ctrl dialog lang display dlmalloc gxm ime kernel mem motion net ngs np patch regmgr ssl packages printf renderer rtc SDL3::SDL3 substitute touch xxHash::xxhash)
++target_link_libraries(modules PRIVATE stb EGL)
+ target_link_libraries(modules PUBLIC module)
+ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SOURCE_LIST})
+ 
+diff --git a/vita3k/modules/PvrGles/PvrGles.cpp b/vita3k/modules/PvrGles/PvrGles.cpp
+new file mode 100644
+index 0000000..c21be2b
+--- /dev/null
++++ b/vita3k/modules/PvrGles/PvrGles.cpp
+@@ -0,0 +1,1599 @@
++// GLES2/EGL HLE for the PVR_PSP2 driver modules, backed by the host's EGL + GLES2.
++//
++// Lets Vita3K run homebrew built against PVR_PSP2 (SDL2 VIDEO_VITA_PVR) without the driver
++// .suprx files, a firmware or libshacccg: the weak imports of the unmodified eboot resolve
++// here by NID.
++//
++// GPL-2.0-or-later, like Vita3K.
++
++#include <module/module.h>
++
++#include <kernel/state.h>
++#include <kernel/types.h>
++#include <mem/functions.h>
++#include <util/log.h>
++
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++#include <GLES2/gl2.h>
++#include <dlfcn.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstdlib>
++#include <map>
++#include <mutex>
++#include <set>
++#include <sstream>
++#include <string>
++#include <thread>
++#include <vector>
++
++#define STB_IMAGE_WRITE_STATIC
++#define STB_IMAGE_WRITE_IMPLEMENTATION
++#include <stb_image_write.h>
++
++// The buttons and stick the control socket holds down, read by the ctrl library
++extern std::atomic<uint32_t> g_hle_buttons;
++extern std::atomic<int> g_hle_lx, g_hle_ly;
++
++struct SceKernelAllocMemBlockOpt; // Private to SceSysmem.cpp
++DECL_EXPORT(SceUID, sceKernelAllocMemBlock, Ptr<const char> pName, SceKernelMemBlockType type, SceSize size, Ptr<const SceKernelAllocMemBlockOpt> optp);
++DECL_EXPORT(int, sceKernelFreeMemBlock, SceUID uid);
++Ptr<void> create_vtable(const std::vector<uint32_t> &nids, MemState &mem);
++
++namespace {
++
++constexpr int SCREEN_W = 960, SCREEN_H = 544;
++// constants.h of the driver, for the SGX543
++constexpr GLint PVR_MAX_TEXTURE_SIZE = 4096;
++
++struct HostGL {
++    void (*ActiveTexture)(GLenum t) = nullptr;
++    void (*AttachShader)(GLuint p, GLuint s) = nullptr;
++    void (*BindAttribLocation)(GLuint p, GLuint i, const char *n) = nullptr;
++    void (*BindBuffer)(GLenum t, GLuint b) = nullptr;
++    void (*BindRenderbuffer)(GLenum t, GLuint b) = nullptr;
++    void (*BindTexture)(GLenum t, GLuint b) = nullptr;
++    void (*BlendColor)(float r, float g, float b, float a) = nullptr;
++    void (*BlendEquation)(GLenum m) = nullptr;
++    void (*BlendEquationSeparate)(GLenum a, GLenum b) = nullptr;
++    void (*BlendFunc)(GLenum a, GLenum b) = nullptr;
++    void (*BlendFuncSeparate)(GLenum a, GLenum b, GLenum c, GLenum d) = nullptr;
++    void (*BufferData)(GLenum t, GLint size, const void *data, GLenum usage) = nullptr;
++    void (*BufferSubData)(GLenum t, GLint off, GLint size, const void *data) = nullptr;
++    GLenum (*CheckFramebufferStatus)(GLenum t) = nullptr;
++    void (*Clear)(GLbitfield m) = nullptr;
++    void (*ClearColor)(float r, float g, float b, float a) = nullptr;
++    void (*ClearDepthf)(float d) = nullptr;
++    void (*ClearStencil)(GLint s) = nullptr;
++    void (*ColorMask)(GLboolean r, GLboolean g, GLboolean b, GLboolean a) = nullptr;
++    void (*CopyTexImage2D)(GLenum t, GLint l, GLenum i, GLint x, GLint y, GLint w, GLint h, GLint b) = nullptr;
++    void (*CopyTexSubImage2D)(GLenum t, GLint l, GLint xo, GLint yo, GLint x, GLint y, GLint w, GLint h) = nullptr;
++    GLuint (*CreateProgram)() = nullptr;
++    GLuint (*CreateShader)(GLenum t) = nullptr;
++    void (*CullFace)(GLenum m) = nullptr;
++    void (*DeleteBuffers)(GLint n, const GLuint *b) = nullptr;
++    void (*DeleteProgram)(GLuint p) = nullptr;
++    void (*DeleteRenderbuffers)(GLint n, const GLuint *b) = nullptr;
++    void (*DeleteShader)(GLuint p) = nullptr;
++    void (*DepthFunc)(GLenum f) = nullptr;
++    void (*DepthMask)(GLboolean f) = nullptr;
++    void (*DepthRangef)(float n, float f) = nullptr;
++    void (*DetachShader)(GLuint p, GLuint s) = nullptr;
++    void (*Disable)(GLenum c) = nullptr;
++    void (*DisableVertexAttribArray)(GLuint i) = nullptr;
++    void (*Enable)(GLenum c) = nullptr;
++    void (*EnableVertexAttribArray)(GLuint i) = nullptr;
++    void (*Finish)() = nullptr;
++    void (*Flush)() = nullptr;
++    void (*FramebufferRenderbuffer)(GLenum t, GLenum a, GLenum rt, GLuint r) = nullptr;
++    void (*FramebufferTexture2D)(GLenum t, GLenum a, GLenum tt, GLuint tex, GLint l) = nullptr;
++    void (*FrontFace)(GLenum m) = nullptr;
++    void (*GenBuffers)(GLint n, GLuint *b) = nullptr;
++    void (*GenRenderbuffers)(GLint n, GLuint *b) = nullptr;
++    void (*GenTextures)(GLint n, GLuint *b) = nullptr;
++    void (*GenerateMipmap)(GLenum t) = nullptr;
++    GLint (*GetAttribLocation)(GLuint p, const char *n) = nullptr;
++    void (*GetFloatv)(GLenum p, float *v) = nullptr;
++    void (*GetProgramInfoLog)(GLuint p, GLint n, GLint *l, char *log) = nullptr;
++    void (*GetProgramiv)(GLuint p, GLenum n, GLint *v) = nullptr;
++    void (*GetShaderInfoLog)(GLuint p, GLint n, GLint *l, char *log) = nullptr;
++    void (*GetShaderiv)(GLuint p, GLenum n, GLint *v) = nullptr;
++    GLint (*GetUniformLocation)(GLuint p, const char *n) = nullptr;
++    void (*Hint)(GLenum t, GLenum m) = nullptr;
++    GLboolean (*IsEnabled)(GLenum c) = nullptr;
++    GLboolean (*IsTexture)(GLuint c) = nullptr;
++    void (*LineWidth)(float w) = nullptr;
++    void (*PixelStorei)(GLenum p, GLint v) = nullptr;
++    void (*PolygonOffset)(float f, float u) = nullptr;
++    void (*ReadPixels)(GLint x, GLint y, GLint w, GLint h, GLenum f, GLenum t, void *p) = nullptr;
++    void (*ReleaseShaderCompiler)() = nullptr;
++    void (*RenderbufferStorage)(GLenum t, GLenum i, GLint w, GLint h) = nullptr;
++    void (*SampleCoverage)(float v, GLboolean i) = nullptr;
++    void (*Scissor)(GLint x, GLint y, GLint w, GLint h) = nullptr;
++    void (*StencilFunc)(GLenum f, GLint r, GLuint m) = nullptr;
++    void (*StencilMask)(GLuint m) = nullptr;
++    void (*StencilOp)(GLenum a, GLenum b, GLenum c) = nullptr;
++    void (*TexParameterf)(GLenum t, GLenum p, float v) = nullptr;
++    void (*TexParameteri)(GLenum t, GLenum p, GLint v) = nullptr;
++    void (*Uniform1f)(GLint l, float a) = nullptr;
++    void (*Uniform1fv)(GLint l, GLint n, const float *v) = nullptr;
++    void (*Uniform1i)(GLint l, GLint a) = nullptr;
++    void (*Uniform1iv)(GLint l, GLint n, const GLint *v) = nullptr;
++    void (*Uniform2f)(GLint l, float a, float b) = nullptr;
++    void (*Uniform2fv)(GLint l, GLint n, const float *v) = nullptr;
++    void (*Uniform2i)(GLint l, GLint a, GLint b) = nullptr;
++    void (*Uniform3f)(GLint l, float a, float b, float c) = nullptr;
++    void (*Uniform3fv)(GLint l, GLint n, const float *v) = nullptr;
++    void (*Uniform4f)(GLint l, float a, float b, float c, float d) = nullptr;
++    void (*Uniform4fv)(GLint l, GLint n, const float *v) = nullptr;
++    void (*UniformMatrix4fv)(GLint l, GLint n, GLboolean t, const float *v) = nullptr;
++    void (*UseProgram)(GLuint p) = nullptr;
++    void (*ValidateProgram)(GLuint p) = nullptr;
++    void (*VertexAttrib4f)(GLuint i, float a, float b, float c, float d) = nullptr;
++    void (*Viewport)(GLint x, GLint y, GLint w, GLint h) = nullptr;
++    void (*BindVertexArrayOES)(GLuint a) = nullptr;
++    void (*DeleteVertexArraysOES)(GLint n, const GLuint *a) = nullptr;
++    void (*GenVertexArraysOES)(GLint n, GLuint *a) = nullptr;
++    void (*BindFramebuffer)(GLenum, GLuint) = nullptr;
++    void (*CompileShader)(GLuint) = nullptr;
++    void (*LinkProgram)(GLuint) = nullptr;
++    void (*DeleteFramebuffers)(GLint, const GLuint *) = nullptr;
++    void (*GenFramebuffers)(GLint, GLuint *) = nullptr;
++    void (*DeleteTextures)(GLint, const GLuint *) = nullptr;
++    void (*DrawArrays)(GLenum, GLint, GLint) = nullptr;
++    void (*DrawElements)(GLenum, GLint, GLenum, const void *) = nullptr;
++    GLenum (*GetError)() = nullptr;
++    void (*GetIntegerv)(GLenum, GLint *) = nullptr;
++    const GLubyte * (*GetString)(GLenum) = nullptr;
++    void (*ShaderSource)(GLuint, GLint, const char *const *, const GLint *) = nullptr;
++    void (*TexImage2D)(GLenum, GLint, GLint, GLint, GLint, GLint, GLenum, GLenum, const void *) = nullptr;
++    void (*TexSubImage2D)(GLenum, GLint, GLint, GLint, GLint, GLint, GLenum, GLenum, const void *) = nullptr;
++    void (*VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLint, const void *) = nullptr;
++} gl;
++
++EGLDisplay host_dpy = EGL_NO_DISPLAY;
++EGLConfig host_cfg{};
++EGLSurface host_surf = EGL_NO_SURFACE;
++std::map<uint32_t, EGLContext> contexts;
++uint32_t next_context = 1;
++thread_local uint32_t current_context = 0;
++thread_local bool in_gl_thread = false;
++GLenum pending_error = GL_NO_ERROR;
++GLuint guest_fbo = 0;
++const bool check_errors = std::getenv("GLES_HLE_NOCHECK") == nullptr;
++const bool uncapped = std::getenv("GLES_HLE_UNCAPPED") != nullptr;
++
++// Statistics
++struct TexInfo {
++    int w, h;
++    size_t bytes;
++    SceUID rt = 0; // The render target's block, 0 before the first draw into the texture
++};
++std::mutex stat_mutex;
++std::map<GLuint, TexInfo> textures;
++std::set<GLuint> fbos;
++std::map<GLuint, GLuint> fbo_texture;
++size_t rt_count = 0, rt_bytes = 0, rt_bytes_peak = 0;
++// CDRAM blocks charged for the textures. The driver's heap grows by 256 KiB steps.
++std::vector<SceUID> cdram_blocks;
++constexpr size_t CDRAM_STEP = 1024 * 1024;
++bool out_of_memory = false;
++size_t tex_bytes = 0, tex_bytes_peak = 0;
++size_t fbo_peak = 0;
++std::atomic<uint64_t> frames{ 0 }, draws{ 0 }, uploads{ 0 }, gl_errors{ 0 };
++uint64_t last_draws = 0, draws_per_frame = 0;
++
++// Screenshot request, served by the next swap
++std::mutex shot_mutex;
++std::condition_variable shot_cv;
++std::string shot_path;
++bool shot_done = false;
++
++void check(const char *name) {
++    if (!check_errors)
++        return;
++    const GLenum err = gl.GetError();
++    if (err != GL_NO_ERROR) {
++        if (pending_error == GL_NO_ERROR)
++            pending_error = err;
++        if (gl_errors++ < 200)
++            LOG_ERROR("GLES HLE: {} raised {}", name, log_hex(err));
++    }
++}
++
++bool load_host() {
++    if (host_dpy != EGL_NO_DISPLAY)
++        return true;
++#define LOAD(name) gl.name = reinterpret_cast<decltype(gl.name)>(eglGetProcAddress("gl" #name))
++    LOAD(ActiveTexture);
++    LOAD(AttachShader);
++    LOAD(BindAttribLocation);
++    LOAD(BindBuffer);
++    LOAD(BindRenderbuffer);
++    LOAD(BindTexture);
++    LOAD(BlendColor);
++    LOAD(BlendEquation);
++    LOAD(BlendEquationSeparate);
++    LOAD(BlendFunc);
++    LOAD(BlendFuncSeparate);
++    LOAD(BufferData);
++    LOAD(BufferSubData);
++    LOAD(CheckFramebufferStatus);
++    LOAD(Clear);
++    LOAD(ClearColor);
++    LOAD(ClearDepthf);
++    LOAD(ClearStencil);
++    LOAD(ColorMask);
++    LOAD(CopyTexImage2D);
++    LOAD(CopyTexSubImage2D);
++    LOAD(CreateProgram);
++    LOAD(CreateShader);
++    LOAD(CullFace);
++    LOAD(DeleteBuffers);
++    LOAD(DeleteProgram);
++    LOAD(DeleteRenderbuffers);
++    LOAD(DeleteShader);
++    LOAD(DepthFunc);
++    LOAD(DepthMask);
++    LOAD(DepthRangef);
++    LOAD(DetachShader);
++    LOAD(Disable);
++    LOAD(DisableVertexAttribArray);
++    LOAD(Enable);
++    LOAD(EnableVertexAttribArray);
++    LOAD(Finish);
++    LOAD(Flush);
++    LOAD(FramebufferRenderbuffer);
++    LOAD(FramebufferTexture2D);
++    LOAD(FrontFace);
++    LOAD(GenBuffers);
++    LOAD(GenRenderbuffers);
++    LOAD(GenTextures);
++    LOAD(GenerateMipmap);
++    LOAD(GetAttribLocation);
++    LOAD(GetFloatv);
++    LOAD(GetProgramInfoLog);
++    LOAD(GetProgramiv);
++    LOAD(GetShaderInfoLog);
++    LOAD(GetShaderiv);
++    LOAD(GetUniformLocation);
++    LOAD(Hint);
++    LOAD(IsEnabled);
++    LOAD(IsTexture);
++    LOAD(LineWidth);
++    LOAD(PixelStorei);
++    LOAD(PolygonOffset);
++    LOAD(ReadPixels);
++    LOAD(ReleaseShaderCompiler);
++    LOAD(RenderbufferStorage);
++    LOAD(SampleCoverage);
++    LOAD(Scissor);
++    LOAD(StencilFunc);
++    LOAD(StencilMask);
++    LOAD(StencilOp);
++    LOAD(TexParameterf);
++    LOAD(TexParameteri);
++    LOAD(Uniform1f);
++    LOAD(Uniform1fv);
++    LOAD(Uniform1i);
++    LOAD(Uniform1iv);
++    LOAD(Uniform2f);
++    LOAD(Uniform2fv);
++    LOAD(Uniform2i);
++    LOAD(Uniform3f);
++    LOAD(Uniform3fv);
++    LOAD(Uniform4f);
++    LOAD(Uniform4fv);
++    LOAD(UniformMatrix4fv);
++    LOAD(UseProgram);
++    LOAD(ValidateProgram);
++    LOAD(VertexAttrib4f);
++    LOAD(Viewport);
++    LOAD(BindVertexArrayOES);
++    LOAD(DeleteVertexArraysOES);
++    LOAD(GenVertexArraysOES);
++    LOAD(BindFramebuffer);
++    LOAD(CompileShader);
++    LOAD(LinkProgram);
++    LOAD(DeleteFramebuffers);
++    LOAD(GenFramebuffers);
++    LOAD(DeleteTextures);
++    LOAD(DrawArrays);
++    LOAD(DrawElements);
++    LOAD(GetError);
++    LOAD(GetIntegerv);
++    LOAD(GetString);
++    LOAD(ShaderSource);
++    LOAD(TexImage2D);
++    LOAD(TexSubImage2D);
++    LOAD(VertexAttribPointer);
++#undef LOAD
++    const auto get_platform_display = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(eglGetProcAddress("eglGetPlatformDisplayEXT"));
++    EGLDisplay dpy = get_platform_display ? get_platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr) : EGL_NO_DISPLAY;
++    if (dpy == EGL_NO_DISPLAY)
++        dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
++    EGLint major, minor;
++    if (!eglInitialize(dpy, &major, &minor)) {
++        LOG_CRITICAL("GLES HLE: eglInitialize failed: {}", log_hex(eglGetError()));
++        return false;
++    }
++    eglBindAPI(EGL_OPENGL_ES_API);
++    const EGLint attribs[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
++        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8, EGL_NONE };
++    EGLint n = 0;
++    if (!eglChooseConfig(dpy, attribs, &host_cfg, 1, &n) || n < 1) {
++        LOG_CRITICAL("GLES HLE: no host EGL config");
++        return false;
++    }
++    host_dpy = dpy;
++    LOG_INFO("GLES HLE: host EGL {}.{} ready", major, minor);
++    return true;
++}
++
++Address guest_string(MemState &mem, const std::string &s) {
++    static std::map<std::string, Address> cache;
++    static std::mutex m;
++    const std::lock_guard<std::mutex> lock(m);
++    if (const auto it = cache.find(s); it != cache.end())
++        return it->second;
++    const Address addr = alloc(mem, s.size() + 1, "GLES HLE string");
++    memcpy(Ptr<char>(addr).get(mem), s.c_str(), s.size() + 1);
++    cache[s] = addr;
++    return addr;
++}
++
++// ------------------------------------------------------------------ the driver's memory
++//
++// The host has plenty, the console does not. What the driver would take is allocated from the
++// emulated kernel, so that the app runs out of memory where it would on the console.
++
++// SGXGetRenderTargetMemSize for one render per frame without multisampling, after the model of
++// sceGxmGetRenderTargetMemSize: the kernel driver is the same
++size_t render_target_size(uint32_t width, uint32_t height) {
++    const auto up = [](uint32_t v, uint32_t a) { return (v + a - 1) / a * a; };
++    const auto fit = [&](uint32_t offset, uint32_t size) {
++        const uint32_t boundary = up(offset, 4096);
++        return boundary - offset < size ? boundary : offset;
++    };
++    const uint32_t x = up(((width + 31) / 32 + 3) / 4, 4) * 4, y = up(((height + 31) / 32 + 3) / 4, 4) * 4;
++    uint32_t extent = 1;
++    while (extent < std::max(x, y))
++        extent *= 2;
++    const uint32_t square = up(std::max(8 * extent * extent, 16u), 64);
++    uint32_t render = square;
++    for (int i = 0; i < 4; i++) {
++        render = fit(render, 128) + 128;
++        render = fit(render, 144) + 144;
++        if (i != 3)
++            render = fit(up(render, 64), square) + square;
++    }
++    const uint32_t tile = up(std::max(12 * x * y, 16u), 64);
++    for (int i = 0; i < 2; i++) {
++        render = up(render, 64);
++        for (int j = 0; j < 4; j++)
++            render = fit(render, tile) + tile;
++        render = fit(render, 1776) + 1776;
++    }
++    return 4096 + 4096 + 4 * 4096 + up(render, 4096);
++}
++
++SceUID take(EmuEnvState &emuenv, SceUID thread_id, const char *name, SceKernelMemBlockType type, size_t size, const char *what) {
++    const char *export_name = name;
++    const SceUID uid = CALL_EXPORT(sceKernelAllocMemBlock, Ptr<const char>(guest_string(emuenv.mem, name)), type, static_cast<SceSize>(size), Ptr<const SceKernelAllocMemBlockOpt>());
++    if (uid < 0 && !out_of_memory) {
++        out_of_memory = true;
++        LOG_CRITICAL("GLES HLE: the console would be OUT OF MEMORY for {} ({} KiB): {} textures {} MiB, {} render targets {} MiB",
++            what, size / 1024, textures.size(), tex_bytes / 1048576, rt_count, rt_bytes / 1048576);
++    }
++    return uid;
++}
++
++// With stat_mutex held
++void balance_cdram(EmuEnvState &emuenv, SceUID thread_id) {
++    const char *export_name = "balance_cdram";
++    while (cdram_blocks.size() * CDRAM_STEP < tex_bytes) {
++        const SceUID uid = take(emuenv, thread_id, "OGLES2CDRAMHeap", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, CDRAM_STEP, "a texture");
++        if (uid < 0) {
++            pending_error = GL_OUT_OF_MEMORY;
++            break;
++        }
++        cdram_blocks.push_back(uid);
++    }
++    while (cdram_blocks.size() > 0 && (cdram_blocks.size() - 1) * CDRAM_STEP >= tex_bytes + CDRAM_STEP) {
++        CALL_EXPORT(sceKernelFreeMemBlock, cdram_blocks.back());
++        cdram_blocks.pop_back();
++    }
++}
++
++void free_rt(EmuEnvState &emuenv, SceUID thread_id, TexInfo &t) {
++    const char *export_name = "free_rt";
++    if (t.rt <= 0)
++        return;
++    CALL_EXPORT(sceKernelFreeMemBlock, t.rt);
++    t.rt = 0;
++    rt_count--;
++    rt_bytes -= render_target_size(t.w, t.h);
++}
++
++// A framebuffer's texture gets its render target with the first access to it
++void touch_fbo(EmuEnvState &emuenv, SceUID thread_id) {
++    if (!guest_fbo)
++        return;
++    const std::lock_guard<std::mutex> lock(stat_mutex);
++    const auto it = textures.find(fbo_texture[guest_fbo]);
++    if (it == textures.end() || it->second.rt)
++        return;
++    const size_t size = render_target_size(it->second.w, it->second.h);
++    it->second.rt = take(emuenv, thread_id, "SGXRenderTarget", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, size, "a render target");
++    if (it->second.rt < 0) {
++        pending_error = GL_OUT_OF_MEMORY;
++        return;
++    }
++    rt_count++;
++    rt_bytes += size;
++    rt_bytes_peak = std::max(rt_bytes_peak, rt_bytes);
++}
++
++// ------------------------------------------------------------------ control socket
++
++uint32_t button_mask(const std::string &name) {
++    static const std::map<std::string, uint32_t> names = {
++        { "select", 0x1 }, { "start", 0x8 }, { "up", 0x10 }, { "right", 0x20 }, { "down", 0x40 }, { "left", 0x80 },
++        { "l", 0x100 }, { "r", 0x200 }, { "triangle", 0x1000 }, { "circle", 0x2000 }, { "cross", 0x4000 }, { "square", 0x8000 }
++    };
++    const auto it = names.find(name);
++    return it == names.end() ? 0 : it->second;
++}
++
++void wait_frames(uint64_t n) {
++    const uint64_t target = frames + n;
++    // Bounded, a hung guest must not hang the client
++    for (int i = 0; frames < target && i < 60000; i++)
++        std::this_thread::sleep_for(std::chrono::milliseconds(1));
++}
++
++std::string stats() {
++    const std::lock_guard<std::mutex> lock(stat_mutex);
++    int max_w = 0, max_h = 0;
++    for (const auto &[id, t] : textures) {
++        max_w = std::max(max_w, t.w);
++        max_h = std::max(max_h, t.h);
++    }
++    return fmt::format("{{\"frames\":{},\"draws_per_frame\":{},\"draws\":{},\"uploads\":{},\"textures\":{},\"tex_mib\":{:.1f},\"tex_mib_peak\":{:.1f},\"max_w\":{},\"max_h\":{},\"fbos\":{},\"fbos_peak\":{},\"rts\":{},\"rt_mib\":{:.1f},\"rt_mib_peak\":{:.1f},\"oom\":{},\"gl_errors\":{}}}",
++        frames.load(), draws_per_frame, draws.load(), uploads.load(), textures.size(), tex_bytes / 1048576.0, tex_bytes_peak / 1048576.0, max_w, max_h, fbos.size(), fbo_peak, rt_count, rt_bytes / 1048576.0, rt_bytes_peak / 1048576.0, out_of_memory, gl_errors.load());
++}
++
++std::string command(const std::string &line) {
++    std::istringstream in(line);
++    std::string cmd, arg;
++    in >> cmd;
++    if (cmd == "down" || cmd == "up") {
++        while (in >> arg) {
++            if (cmd == "down")
++                g_hle_buttons |= button_mask(arg);
++            else
++                g_hle_buttons &= ~button_mask(arg);
++        }
++        return "ok";
++    }
++    if (cmd == "press") {
++        // press <button> [frames held] [frames after]
++        int hold = 4, after = 4;
++        in >> arg >> hold >> after;
++        const uint32_t mask = button_mask(arg);
++        if (!mask)
++            return "error: unknown button";
++        g_hle_buttons |= mask;
++        wait_frames(hold);
++        g_hle_buttons &= ~mask;
++        wait_frames(after);
++        return "ok";
++    }
++    if (cmd == "stick") {
++        int x = 0, y = 0;
++        in >> x >> y;
++        g_hle_lx = x;
++        g_hle_ly = y;
++        return "ok";
++    }
++    if (cmd == "wait") {
++        uint64_t n = 1;
++        in >> n;
++        wait_frames(n);
++        return "ok";
++    }
++    if (cmd == "shot") {
++        in >> arg;
++        std::unique_lock<std::mutex> lock(shot_mutex);
++        shot_done = false;
++        shot_path = arg;
++        const bool ok = shot_cv.wait_for(lock, std::chrono::seconds(20), [] { return shot_done; });
++        shot_path.clear();
++        return ok ? "ok" : "error: no frame was presented for 20 s";
++    }
++    if (cmd == "stats")
++        return stats();
++    return "error: unknown command";
++}
++
++void control_server() {
++    const char *path = std::getenv("GLES_HLE_SOCKET");
++    if (!path)
++        return;
++    const int server = socket(AF_UNIX, SOCK_STREAM, 0);
++    sockaddr_un addr{};
++    addr.sun_family = AF_UNIX;
++    strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
++    unlink(path);
++    if (bind(server, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0 || listen(server, 4) < 0) {
++        LOG_ERROR("GLES HLE: cannot listen on {}", path);
++        return;
++    }
++    LOG_INFO("GLES HLE: control socket at {}", path);
++    while (true) {
++        const int client = accept(server, nullptr, nullptr);
++        if (client < 0)
++            continue;
++        std::string buf;
++        char tmp[512];
++        ssize_t n;
++        while ((n = read(client, tmp, sizeof(tmp))) > 0) {
++            buf.append(tmp, n);
++            size_t pos;
++            while ((pos = buf.find('\n')) != std::string::npos) {
++                const std::string reply = command(buf.substr(0, pos)) + "\n";
++                buf.erase(0, pos + 1);
++                if (write(client, reply.data(), reply.size()) < 0)
++                    break;
++            }
++        }
++        close(client);
++    }
++}
++
++void serve_screenshot() {
++    const std::lock_guard<std::mutex> lock(shot_mutex);
++    if (shot_path.empty() || shot_done)
++        return;
++    std::vector<uint8_t> px(SCREEN_W * SCREEN_H * 4);
++    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
++    GLint pack = 4;
++    gl.GetIntegerv(GL_PACK_ALIGNMENT, &pack);
++    gl.PixelStorei(GL_PACK_ALIGNMENT, 4);
++    gl.ReadPixels(0, 0, SCREEN_W, SCREEN_H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
++    gl.PixelStorei(GL_PACK_ALIGNMENT, pack);
++    gl.BindFramebuffer(GL_FRAMEBUFFER, guest_fbo);
++    for (size_t i = 3; i < px.size(); i += 4)
++        px[i] = 255; // The display ignores alpha
++    stbi_flip_vertically_on_write(1);
++    if (!stbi_write_png(shot_path.c_str(), SCREEN_W, SCREEN_H, 4, px.data(), SCREEN_W * 4))
++        LOG_ERROR("GLES HLE: cannot write {}", shot_path);
++    shot_done = true;
++    shot_cv.notify_all();
++}
++
++int bytes_per_pixel(GLenum format, GLenum type) {
++    if (type != GL_UNSIGNED_BYTE)
++        return 2;
++    switch (format) {
++    case GL_ALPHA:
++    case GL_LUMINANCE: return 1;
++    case GL_LUMINANCE_ALPHA: return 2;
++    case GL_RGB: return 3;
++    default: return 4;
++    }
++}
++
++} // namespace
++
++// ------------------------------------------------------------------ plain GLES2 entry points
++
++EXPORT(void, glActiveTexture, GLenum t) {
++    gl.ActiveTexture(t);
++    check(export_name);
++}
++
++EXPORT(void, glAttachShader, GLuint p, GLuint s) {
++    gl.AttachShader(p, s);
++    check(export_name);
++}
++
++EXPORT(void, glBindAttribLocation, GLuint p, GLuint i, const char *n) {
++    gl.BindAttribLocation(p, i, n);
++    check(export_name);
++}
++
++EXPORT(void, glBindBuffer, GLenum t, GLuint b) {
++    gl.BindBuffer(t, b);
++    check(export_name);
++}
++
++EXPORT(void, glBindRenderbuffer, GLenum t, GLuint b) {
++    gl.BindRenderbuffer(t, b);
++    check(export_name);
++}
++
++EXPORT(void, glBindTexture, GLenum t, GLuint b) {
++    gl.BindTexture(t, b);
++    check(export_name);
++}
++
++EXPORT(void, glBlendColor, float r, float g, float b, float a) {
++    gl.BlendColor(r, g, b, a);
++    check(export_name);
++}
++
++EXPORT(void, glBlendEquation, GLenum m) {
++    gl.BlendEquation(m);
++    check(export_name);
++}
++
++EXPORT(void, glBlendEquationSeparate, GLenum a, GLenum b) {
++    gl.BlendEquationSeparate(a, b);
++    check(export_name);
++}
++
++EXPORT(void, glBlendFunc, GLenum a, GLenum b) {
++    gl.BlendFunc(a, b);
++    check(export_name);
++}
++
++EXPORT(void, glBlendFuncSeparate, GLenum a, GLenum b, GLenum c, GLenum d) {
++    gl.BlendFuncSeparate(a, b, c, d);
++    check(export_name);
++}
++
++EXPORT(void, glBufferData, GLenum t, GLint size, const void *data, GLenum usage) {
++    gl.BufferData(t, size, data, usage);
++    check(export_name);
++}
++
++EXPORT(void, glBufferSubData, GLenum t, GLint off, GLint size, const void *data) {
++    gl.BufferSubData(t, off, size, data);
++    check(export_name);
++}
++
++EXPORT(GLenum, glCheckFramebufferStatus, GLenum t) {
++    const auto ret = gl.CheckFramebufferStatus(t);
++    check(export_name);
++    return ret;
++}
++
++EXPORT(void, glClear, GLbitfield m) {
++    touch_fbo(emuenv, thread_id);
++    gl.Clear(m);
++    check(export_name);
++}
++
++EXPORT(void, glClearColor, float r, float g, float b, float a) {
++    gl.ClearColor(r, g, b, a);
++    check(export_name);
++}
++
++EXPORT(void, glClearDepthf, float d) {
++    gl.ClearDepthf(d);
++    check(export_name);
++}
++
++EXPORT(void, glClearStencil, GLint s) {
++    gl.ClearStencil(s);
++    check(export_name);
++}
++
++EXPORT(void, glColorMask, GLboolean r, GLboolean g, GLboolean b, GLboolean a) {
++    gl.ColorMask(r, g, b, a);
++    check(export_name);
++}
++
++EXPORT(void, glCopyTexImage2D, GLenum t, GLint l, GLenum i, GLint x, GLint y, GLint w, GLint h, GLint b) {
++    touch_fbo(emuenv, thread_id);
++    gl.CopyTexImage2D(t, l, i, x, y, w, h, b);
++    check(export_name);
++}
++
++EXPORT(void, glCopyTexSubImage2D, GLenum t, GLint l, GLint xo, GLint yo, GLint x, GLint y, GLint w, GLint h) {
++    touch_fbo(emuenv, thread_id);
++    gl.CopyTexSubImage2D(t, l, xo, yo, x, y, w, h);
++    check(export_name);
++}
++
++EXPORT(GLuint, glCreateProgram) {
++    const auto ret = gl.CreateProgram();
++    check(export_name);
++    return ret;
++}
++
++EXPORT(GLuint, glCreateShader, GLenum t) {
++    const auto ret = gl.CreateShader(t);
++    check(export_name);
++    return ret;
++}
++
++EXPORT(void, glCullFace, GLenum m) {
++    gl.CullFace(m);
++    check(export_name);
++}
++
++EXPORT(void, glDeleteBuffers, GLint n, const GLuint *b) {
++    gl.DeleteBuffers(n, b);
++    check(export_name);
++}
++
++EXPORT(void, glDeleteProgram, GLuint p) {
++    gl.DeleteProgram(p);
++    check(export_name);
++}
++
++EXPORT(void, glDeleteRenderbuffers, GLint n, const GLuint *b) {
++    gl.DeleteRenderbuffers(n, b);
++    check(export_name);
++}
++
++EXPORT(void, glDeleteShader, GLuint p) {
++    gl.DeleteShader(p);
++    check(export_name);
++}
++
++EXPORT(void, glDepthFunc, GLenum f) {
++    gl.DepthFunc(f);
++    check(export_name);
++}
++
++EXPORT(void, glDepthMask, GLboolean f) {
++    gl.DepthMask(f);
++    check(export_name);
++}
++
++EXPORT(void, glDepthRangef, float n, float f) {
++    gl.DepthRangef(n, f);
++    check(export_name);
++}
++
++EXPORT(void, glDetachShader, GLuint p, GLuint s) {
++    gl.DetachShader(p, s);
++    check(export_name);
++}
++
++EXPORT(void, glDisable, GLenum c) {
++    gl.Disable(c);
++    check(export_name);
++}
++
++EXPORT(void, glDisableVertexAttribArray, GLuint i) {
++    gl.DisableVertexAttribArray(i);
++    check(export_name);
++}
++
++EXPORT(void, glEnable, GLenum c) {
++    gl.Enable(c);
++    check(export_name);
++}
++
++EXPORT(void, glEnableVertexAttribArray, GLuint i) {
++    gl.EnableVertexAttribArray(i);
++    check(export_name);
++}
++
++EXPORT(void, glFinish) {
++    gl.Finish();
++    check(export_name);
++}
++
++EXPORT(void, glFlush) {
++    gl.Flush();
++    check(export_name);
++}
++
++EXPORT(void, glFramebufferRenderbuffer, GLenum t, GLenum a, GLenum rt, GLuint r) {
++    gl.FramebufferRenderbuffer(t, a, rt, r);
++    check(export_name);
++}
++
++EXPORT(void, glFramebufferTexture2D, GLenum t, GLenum a, GLenum tt, GLuint tex, GLint l) {
++    fbo_texture[guest_fbo] = tex;
++    gl.FramebufferTexture2D(t, a, tt, tex, l);
++    check(export_name);
++}
++
++EXPORT(void, glFrontFace, GLenum m) {
++    gl.FrontFace(m);
++    check(export_name);
++}
++
++EXPORT(void, glGenBuffers, GLint n, GLuint *b) {
++    gl.GenBuffers(n, b);
++    check(export_name);
++}
++
++EXPORT(void, glGenRenderbuffers, GLint n, GLuint *b) {
++    gl.GenRenderbuffers(n, b);
++    check(export_name);
++}
++
++EXPORT(void, glGenTextures, GLint n, GLuint *b) {
++    gl.GenTextures(n, b);
++    check(export_name);
++}
++
++EXPORT(void, glGenerateMipmap, GLenum t) {
++    gl.GenerateMipmap(t);
++    check(export_name);
++}
++
++EXPORT(GLint, glGetAttribLocation, GLuint p, const char *n) {
++    const auto ret = gl.GetAttribLocation(p, n);
++    check(export_name);
++    return ret;
++}
++
++EXPORT(void, glGetFloatv, GLenum p, float *v) {
++    gl.GetFloatv(p, v);
++    check(export_name);
++}
++
++EXPORT(void, glGetProgramInfoLog, GLuint p, GLint n, GLint *l, char *log) {
++    gl.GetProgramInfoLog(p, n, l, log);
++    check(export_name);
++}
++
++EXPORT(void, glGetProgramiv, GLuint p, GLenum n, GLint *v) {
++    gl.GetProgramiv(p, n, v);
++    check(export_name);
++}
++
++EXPORT(void, glGetShaderInfoLog, GLuint p, GLint n, GLint *l, char *log) {
++    gl.GetShaderInfoLog(p, n, l, log);
++    check(export_name);
++}
++
++EXPORT(void, glGetShaderiv, GLuint p, GLenum n, GLint *v) {
++    gl.GetShaderiv(p, n, v);
++    check(export_name);
++}
++
++EXPORT(GLint, glGetUniformLocation, GLuint p, const char *n) {
++    const auto ret = gl.GetUniformLocation(p, n);
++    check(export_name);
++    return ret;
++}
++
++EXPORT(void, glHint, GLenum t, GLenum m) {
++    gl.Hint(t, m);
++    check(export_name);
++}
++
++EXPORT(GLboolean, glIsEnabled, GLenum c) {
++    const auto ret = gl.IsEnabled(c);
++    check(export_name);
++    return ret;
++}
++
++EXPORT(GLboolean, glIsTexture, GLuint c) {
++    const auto ret = gl.IsTexture(c);
++    check(export_name);
++    return ret;
++}
++
++EXPORT(void, glLineWidth, float w) {
++    gl.LineWidth(w);
++    check(export_name);
++}
++
++EXPORT(void, glPixelStorei, GLenum p, GLint v) {
++    gl.PixelStorei(p, v);
++    check(export_name);
++}
++
++EXPORT(void, glPolygonOffset, float f, float u) {
++    gl.PolygonOffset(f, u);
++    check(export_name);
++}
++
++EXPORT(void, glReadPixels, GLint x, GLint y, GLint w, GLint h, GLenum f, GLenum t, void *p) {
++    touch_fbo(emuenv, thread_id);
++    gl.ReadPixels(x, y, w, h, f, t, p);
++    check(export_name);
++}
++
++EXPORT(void, glReleaseShaderCompiler) {
++    gl.ReleaseShaderCompiler();
++    check(export_name);
++}
++
++EXPORT(void, glRenderbufferStorage, GLenum t, GLenum i, GLint w, GLint h) {
++    gl.RenderbufferStorage(t, i, w, h);
++    check(export_name);
++}
++
++EXPORT(void, glSampleCoverage, float v, GLboolean i) {
++    gl.SampleCoverage(v, i);
++    check(export_name);
++}
++
++EXPORT(void, glScissor, GLint x, GLint y, GLint w, GLint h) {
++    gl.Scissor(x, y, w, h);
++    check(export_name);
++}
++
++EXPORT(void, glStencilFunc, GLenum f, GLint r, GLuint m) {
++    gl.StencilFunc(f, r, m);
++    check(export_name);
++}
++
++EXPORT(void, glStencilMask, GLuint m) {
++    gl.StencilMask(m);
++    check(export_name);
++}
++
++EXPORT(void, glStencilOp, GLenum a, GLenum b, GLenum c) {
++    gl.StencilOp(a, b, c);
++    check(export_name);
++}
++
++EXPORT(void, glTexParameterf, GLenum t, GLenum p, float v) {
++    gl.TexParameterf(t, p, v);
++    check(export_name);
++}
++
++EXPORT(void, glTexParameteri, GLenum t, GLenum p, GLint v) {
++    gl.TexParameteri(t, p, v);
++    check(export_name);
++}
++
++EXPORT(void, glUniform1f, GLint l, float a) {
++    gl.Uniform1f(l, a);
++    check(export_name);
++}
++
++EXPORT(void, glUniform1fv, GLint l, GLint n, const float *v) {
++    gl.Uniform1fv(l, n, v);
++    check(export_name);
++}
++
++EXPORT(void, glUniform1i, GLint l, GLint a) {
++    gl.Uniform1i(l, a);
++    check(export_name);
++}
++
++EXPORT(void, glUniform1iv, GLint l, GLint n, const GLint *v) {
++    gl.Uniform1iv(l, n, v);
++    check(export_name);
++}
++
++EXPORT(void, glUniform2f, GLint l, float a, float b) {
++    gl.Uniform2f(l, a, b);
++    check(export_name);
++}
++
++EXPORT(void, glUniform2fv, GLint l, GLint n, const float *v) {
++    gl.Uniform2fv(l, n, v);
++    check(export_name);
++}
++
++EXPORT(void, glUniform2i, GLint l, GLint a, GLint b) {
++    gl.Uniform2i(l, a, b);
++    check(export_name);
++}
++
++EXPORT(void, glUniform3f, GLint l, float a, float b, float c) {
++    gl.Uniform3f(l, a, b, c);
++    check(export_name);
++}
++
++EXPORT(void, glUniform3fv, GLint l, GLint n, const float *v) {
++    gl.Uniform3fv(l, n, v);
++    check(export_name);
++}
++
++EXPORT(void, glUniform4f, GLint l, float a, float b, float c, float d) {
++    gl.Uniform4f(l, a, b, c, d);
++    check(export_name);
++}
++
++EXPORT(void, glUniform4fv, GLint l, GLint n, const float *v) {
++    gl.Uniform4fv(l, n, v);
++    check(export_name);
++}
++
++EXPORT(void, glUniformMatrix4fv, GLint l, GLint n, GLboolean t, const float *v) {
++    gl.UniformMatrix4fv(l, n, t, v);
++    check(export_name);
++}
++
++EXPORT(void, glUseProgram, GLuint p) {
++    gl.UseProgram(p);
++    check(export_name);
++}
++
++EXPORT(void, glValidateProgram, GLuint p) {
++    gl.ValidateProgram(p);
++    check(export_name);
++}
++
++EXPORT(void, glVertexAttrib4f, GLuint i, float a, float b, float c, float d) {
++    gl.VertexAttrib4f(i, a, b, c, d);
++    check(export_name);
++}
++
++EXPORT(void, glViewport, GLint x, GLint y, GLint w, GLint h) {
++    gl.Viewport(x, y, w, h);
++    check(export_name);
++}
++
++EXPORT(void, glBindVertexArrayOES, GLuint a) {
++    gl.BindVertexArrayOES(a);
++    check(export_name);
++}
++
++EXPORT(void, glDeleteVertexArraysOES, GLint n, const GLuint *a) {
++    gl.DeleteVertexArraysOES(n, a);
++    check(export_name);
++}
++
++EXPORT(void, glGenVertexArraysOES, GLint n, GLuint *a) {
++    gl.GenVertexArraysOES(n, a);
++    check(export_name);
++}
++
++// ------------------------------------------------------------------ GLES2 entry points that need care
++
++EXPORT(void, glBindFramebuffer, GLenum target, GLuint fbo) {
++    gl.BindFramebuffer(target, fbo);
++    guest_fbo = fbo;
++    check(export_name);
++}
++
++EXPORT(void, glGenFramebuffers, GLint n, GLuint *ids) {
++    gl.GenFramebuffers(n, ids);
++    const std::lock_guard<std::mutex> lock(stat_mutex);
++    for (int i = 0; i < n; i++)
++        fbos.insert(ids[i]);
++    fbo_peak = std::max(fbo_peak, fbos.size());
++}
++
++EXPORT(void, glDeleteFramebuffers, GLint n, const GLuint *ids) {
++    gl.DeleteFramebuffers(n, ids);
++    const std::lock_guard<std::mutex> lock(stat_mutex);
++    for (int i = 0; i < n; i++) {
++        fbos.erase(ids[i]);
++        if (ids[i] == guest_fbo)
++            guest_fbo = 0;
++    }
++}
++
++EXPORT(void, glDeleteTextures, GLint n, const GLuint *ids) {
++    gl.DeleteTextures(n, ids);
++    const std::lock_guard<std::mutex> lock(stat_mutex);
++    for (int i = 0; i < n; i++) {
++        if (const auto it = textures.find(ids[i]); it != textures.end()) {
++            tex_bytes -= it->second.bytes;
++            free_rt(emuenv, thread_id, it->second);
++            textures.erase(it);
++        }
++    }
++    balance_cdram(emuenv, thread_id);
++}
++
++EXPORT(void, glCompileShader, GLuint shader) {
++    gl.CompileShader(shader);
++    GLint ok = 0;
++    gl.GetShaderiv(shader, GL_COMPILE_STATUS, &ok);
++    if (!ok) {
++        char log[2048] = {};
++        gl.GetShaderInfoLog(shader, sizeof(log), nullptr, log);
++        LOG_ERROR("GLES HLE: shader {} failed to compile: {}", shader, log);
++    }
++}
++
++EXPORT(void, glLinkProgram, GLuint program) {
++    gl.LinkProgram(program);
++    GLint ok = 0;
++    gl.GetProgramiv(program, GL_LINK_STATUS, &ok);
++    if (!ok) {
++        char log[2048] = {};
++        gl.GetProgramInfoLog(program, sizeof(log), nullptr, log);
++        LOG_ERROR("GLES HLE: program {} failed to link: {}", program, log);
++    }
++}
++
++EXPORT(void, glDrawArrays, GLenum mode, GLint first, GLint count) {
++    draws++;
++    touch_fbo(emuenv, thread_id);
++    gl.DrawArrays(mode, first, count);
++    check(export_name);
++}
++
++EXPORT(void, glDrawElements, GLenum mode, GLint count, GLenum type, Ptr<const void> indices) {
++    draws++;
++    touch_fbo(emuenv, thread_id);
++    // With a buffer bound the pointer is an offset into it, else it is a guest address
++    GLint buffer = 0;
++    gl.GetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &buffer);
++    gl.DrawElements(mode, count, type, buffer ? reinterpret_cast<const void *>(static_cast<uintptr_t>(indices.address())) : indices.get(emuenv.mem));
++    check(export_name);
++}
++
++EXPORT(void, glVertexAttribPointer, GLuint index, GLint size, GLenum type, GLboolean norm, GLint stride, Ptr<const void> pointer) {
++    GLint buffer = 0;
++    gl.GetIntegerv(GL_ARRAY_BUFFER_BINDING, &buffer);
++    gl.VertexAttribPointer(index, size, type, norm, stride, buffer ? reinterpret_cast<const void *>(static_cast<uintptr_t>(pointer.address())) : pointer.get(emuenv.mem));
++    check(export_name);
++}
++
++EXPORT(GLenum, glGetError) {
++    const GLenum err = pending_error != GL_NO_ERROR ? pending_error : gl.GetError();
++    pending_error = GL_NO_ERROR;
++    return err;
++}
++
++EXPORT(void, glGetIntegerv, GLenum pname, GLint *v) {
++    switch (pname) {
++    case GL_MAX_TEXTURE_SIZE:
++    case GL_MAX_RENDERBUFFER_SIZE:
++    case GL_MAX_CUBE_MAP_TEXTURE_SIZE:
++        *v = PVR_MAX_TEXTURE_SIZE;
++        return;
++    case GL_MAX_TEXTURE_IMAGE_UNITS:
++    case GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS:
++        *v = 16;
++        return;
++    case GL_MAX_VERTEX_ATTRIBS:
++        *v = 16;
++        return;
++    default:
++        gl.GetIntegerv(pname, v);
++        check(export_name);
++    }
++}
++
++// The strings are those of the driver on the console
++EXPORT(Address, glGetString, GLenum name) {
++    switch (name) {
++    case GL_VENDOR: return guest_string(emuenv.mem, "Imagination Technologies");
++    case GL_RENDERER: return guest_string(emuenv.mem, "PowerVR SGX 543MP");
++    case GL_VERSION: return guest_string(emuenv.mem, "OpenGL ES 2.0 build 1.8@869593");
++    case GL_SHADING_LANGUAGE_VERSION: return guest_string(emuenv.mem, "OpenGL ES GLSL ES 1.00 build 1.8@869593");
++    case GL_EXTENSIONS:
++        return guest_string(emuenv.mem, "GL_OES_rgb8_rgba8 GL_OES_depth24 GL_OES_vertex_half_float GL_OES_texture_float GL_OES_texture_half_float "
++                                        "GL_OES_element_index_uint GL_OES_mapbuffer GL_OES_fragment_precision_high GL_OES_compressed_ETC1_RGB8_texture "
++                                        "GL_OES_EGL_image GL_OES_EGL_image_external GL_OES_required_internalformat GL_OES_depth_texture GL_OES_get_program_binary "
++                                        "GL_OES_packed_depth_stencil GL_OES_standard_derivatives GL_OES_vertex_array_object GL_OES_egl_sync GL_EXT_multi_draw_arrays "
++                                        "GL_EXT_texture_format_BGRA8888 GL_EXT_discard_framebuffer GL_EXT_shader_texture_lod GL_IMG_shader_binary "
++                                        "GL_IMG_texture_compression_pvrtc GL_IMG_texture_npot GL_IMG_texture_format_BGRA8888 GL_IMG_read_format GL_IMG_program_binary ");
++    default: return 0;
++    }
++}
++
++EXPORT(void, glShaderSource, GLuint shader, GLint count, const Ptr<const char> *strings, const GLint *lengths) {
++    std::vector<const char *> host(count);
++    for (int i = 0; i < count; i++)
++        host[i] = strings[i].get(emuenv.mem);
++    gl.ShaderSource(shader, count, host.data(), lengths);
++    check(export_name);
++}
++
++EXPORT(void, glTexImage2D, GLenum target, GLint level, GLint ifmt, GLint w, GLint h, GLint border, GLenum format, GLenum type, const void *px) {
++    if (w > PVR_MAX_TEXTURE_SIZE || h > PVR_MAX_TEXTURE_SIZE) {
++        LOG_ERROR("GLES HLE: texture {}x{} is over the driver's limit", w, h);
++        pending_error = GL_INVALID_VALUE;
++        gl_errors++;
++        return;
++    }
++    uploads++;
++    gl.TexImage2D(target, level, ifmt, w, h, border, format, type, px);
++    check(export_name);
++    GLint id = 0;
++    gl.GetIntegerv(GL_TEXTURE_BINDING_2D, &id);
++    if (id && level == 0) {
++        const std::lock_guard<std::mutex> lock(stat_mutex);
++        const size_t bytes = static_cast<size_t>(w) * h * bytes_per_pixel(format, type);
++        auto &t = textures[id];
++        tex_bytes += bytes - t.bytes;
++        if (t.w != w || t.h != h)
++            free_rt(emuenv, thread_id, t);
++        t.w = w;
++        t.h = h;
++        t.bytes = bytes;
++        tex_bytes_peak = std::max(tex_bytes_peak, tex_bytes);
++        balance_cdram(emuenv, thread_id);
++    }
++}
++
++EXPORT(void, glTexSubImage2D, GLenum target, GLint level, GLint x, GLint y, GLint w, GLint h, GLenum format, GLenum type, const void *px) {
++    uploads++;
++    gl.TexSubImage2D(target, level, x, y, w, h, format, type, px);
++    check(export_name);
++}
++
++// ------------------------------------------------------------------ not needed so far
++
++EXPORT(int, glCompressedTexImage2D) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glCompressedTexSubImage2D) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glDiscardFramebufferEXT) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glEGLImageTargetRenderbufferStorageOES) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glEGLImageTargetTexture2DOES) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glFramebufferTexture2DMultisampleIMG) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetActiveAttrib) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetActiveUniform) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetAttachedShaders) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetBooleanv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetBufferParameteriv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetBufferPointervOES) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetFramebufferAttachmentParameteriv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetProgramBinaryOES) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetRenderbufferParameteriv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetShaderPrecisionFormat) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetShaderSource) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetTexParameterfv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetTexParameteriv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetUniformfv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetUniformiv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetVertexAttribPointerv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetVertexAttribfv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glGetVertexAttribiv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glIsBuffer) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glIsFramebuffer) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glIsProgram) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glIsRenderbuffer) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glIsShader) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glIsVertexArrayOES) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glMapBufferOES) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glMultiDrawArraysEXT) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glMultiDrawElementsEXT) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glProgramBinaryOES) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glRenderbufferStorageMultisampleIMG) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glShaderBinary) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glStencilFuncSeparate) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glStencilMaskSeparate) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glStencilOpSeparate) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glTexParameterfv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glTexParameteriv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glUniform2iv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glUniform3i) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glUniform3iv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glUniform4i) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glUniform4iv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glUniformMatrix2fv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glUniformMatrix3fv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glUnmapBufferOES) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glVertexAttrib1f) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glVertexAttrib1fv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glVertexAttrib2f) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glVertexAttrib2fv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glVertexAttrib3f) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glVertexAttrib3fv) {
++    return UNIMPLEMENTED();
++}
++EXPORT(int, glVertexAttrib4fv) {
++    return UNIMPLEMENTED();
++}
++
++// ------------------------------------------------------------------ EGL
++
++EXPORT(uint32_t, eglGetDisplay, uint32_t native) {
++    return load_host() ? 1 : 0;
++}
++
++EXPORT(uint32_t, eglInitialize, uint32_t dpy, GLint *major, GLint *minor) {
++    static std::once_flag once;
++    std::call_once(once, [&] {
++        std::thread(control_server).detach();
++        // What the driver takes up front: its SceLibc heap (sceLibcHeapSize of the engine), its
++        // own memory, the parameter buffer and three swap buffers
++        take(emuenv, thread_id, "SceLibcHeap", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, 32 << 20, "SceLibc");
++        take(emuenv, thread_id, "SGXDriver", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 4 << 20, "the driver");
++        take(emuenv, thread_id, "SGXParamBuffer", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 16 << 20, "the parameter buffer");
++        take(emuenv, thread_id, "SwapChain", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 6 << 20, "the swap chain");
++    });
++    if (major)
++        *major = 1;
++    if (minor)
++        *minor = 4;
++    return load_host();
++}
++
++EXPORT(uint32_t, eglTerminate, uint32_t dpy) {
++    return 1;
++}
++
++EXPORT(uint32_t, eglBindAPI, uint32_t api) {
++    return 1;
++}
++
++EXPORT(uint32_t, eglQueryAPI) {
++    return EGL_OPENGL_ES_API;
++}
++
++EXPORT(uint32_t, eglGetError) {
++    return EGL_SUCCESS;
++}
++
++EXPORT(Address, eglQueryString, uint32_t dpy, GLint name) {
++    switch (name) {
++    case EGL_VENDOR: return guest_string(emuenv.mem, "Imagination Technologies");
++    case EGL_VERSION: return guest_string(emuenv.mem, "1.4 build 1.8@869593");
++    case EGL_CLIENT_APIS: return guest_string(emuenv.mem, "OpenGL_ES");
++    default: return guest_string(emuenv.mem, "");
++    }
++}
++
++EXPORT(uint32_t, eglGetConfigs, uint32_t dpy, uint32_t *configs, GLint size, GLint *num) {
++    if (configs && size > 0)
++        configs[0] = 1;
++    if (num)
++        *num = 1;
++    return 1;
++}
++
++EXPORT(uint32_t, eglChooseConfig, uint32_t dpy, const GLint *attribs, uint32_t *configs, GLint size, GLint *num) {
++    if (configs && size > 0)
++        configs[0] = 1;
++    if (num)
++        *num = 1;
++    return 1;
++}
++
++EXPORT(uint32_t, eglGetConfigAttrib, uint32_t dpy, uint32_t config, GLint attr, GLint *value) {
++    switch (attr) {
++    case EGL_BUFFER_SIZE: *value = 32; break;
++    case EGL_RED_SIZE:
++    case EGL_GREEN_SIZE:
++    case EGL_BLUE_SIZE:
++    case EGL_ALPHA_SIZE:
++    case EGL_STENCIL_SIZE: *value = 8; break;
++    case EGL_DEPTH_SIZE: *value = 24; break;
++    case EGL_CONFIG_ID: *value = 1; break;
++    case EGL_RENDERABLE_TYPE:
++    case EGL_CONFORMANT: *value = EGL_OPENGL_ES2_BIT; break;
++    case EGL_SURFACE_TYPE: *value = EGL_WINDOW_BIT | EGL_PBUFFER_BIT; break;
++    default: *value = 0;
++    }
++    return 1;
++}
++
++EXPORT(uint32_t, eglCreateContext, uint32_t dpy, uint32_t config, uint32_t share, const GLint *attribs) {
++    if (!load_host())
++        return 0;
++    const EGLint host_attribs[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
++    const EGLContext ctx = eglCreateContext(host_dpy, host_cfg, share ? contexts[share] : EGL_NO_CONTEXT, host_attribs);
++    if (ctx == EGL_NO_CONTEXT) {
++        LOG_CRITICAL("GLES HLE: eglCreateContext failed: {}", log_hex(eglGetError()));
++        return 0;
++    }
++    contexts[next_context] = ctx;
++    return next_context++;
++}
++
++EXPORT(uint32_t, eglDestroyContext, uint32_t dpy, uint32_t ctx) {
++    if (const auto it = contexts.find(ctx); it != contexts.end()) {
++        eglDestroyContext(host_dpy, it->second);
++        contexts.erase(it);
++    }
++    return 1;
++}
++
++EXPORT(uint32_t, eglCreateWindowSurface, uint32_t dpy, uint32_t config, uint32_t window, const GLint *attribs) {
++    if (!load_host())
++        return 0;
++    if (host_surf == EGL_NO_SURFACE) {
++        const EGLint pb[] = { EGL_WIDTH, SCREEN_W, EGL_HEIGHT, SCREEN_H, EGL_NONE };
++        host_surf = eglCreatePbufferSurface(host_dpy, host_cfg, pb);
++    }
++    return host_surf != EGL_NO_SURFACE;
++}
++
++EXPORT(uint32_t, eglCreatePbufferSurface, uint32_t dpy, uint32_t config, const GLint *attribs) {
++    return CALL_EXPORT(eglCreateWindowSurface, dpy, config, 0, attribs);
++}
++
++EXPORT(uint32_t, eglDestroySurface, uint32_t dpy, uint32_t surface) {
++    return 1;
++}
++
++EXPORT(uint32_t, eglQuerySurface, uint32_t dpy, uint32_t surface, GLint attr, GLint *value) {
++    *value = attr == EGL_WIDTH ? SCREEN_W : attr == EGL_HEIGHT ? SCREEN_H : 0;
++    return 1;
++}
++
++EXPORT(uint32_t, eglMakeCurrent, uint32_t dpy, uint32_t draw, uint32_t read, uint32_t ctx) {
++    const EGLContext host = ctx ? contexts[ctx] : EGL_NO_CONTEXT;
++    const EGLSurface surf = ctx ? host_surf : EGL_NO_SURFACE;
++    if (!eglMakeCurrent(host_dpy, surf, surf, host)) {
++        LOG_ERROR("GLES HLE: eglMakeCurrent failed: {}", log_hex(eglGetError()));
++        return 0;
++    }
++    current_context = ctx;
++    if (ctx) {
++        static bool logged = false;
++        if (!logged)
++            LOG_INFO("GLES HLE: host renderer {} / {}", reinterpret_cast<const char *>(gl.GetString(GL_RENDERER)), reinterpret_cast<const char *>(gl.GetString(GL_VERSION)));
++        logged = true;
++    }
++    return 1;
++}
++
++EXPORT(uint32_t, eglGetCurrentContext) {
++    return current_context;
++}
++
++EXPORT(uint32_t, eglGetCurrentDisplay) {
++    return current_context ? 1 : 0;
++}
++
++EXPORT(uint32_t, eglGetCurrentSurface, uint32_t which) {
++    return current_context ? 1 : 0;
++}
++
++EXPORT(uint32_t, eglSwapInterval, uint32_t dpy, GLint interval) {
++    return 1;
++}
++
++EXPORT(uint32_t, eglSwapBuffers, uint32_t dpy, uint32_t surface) {
++    serve_screenshot();
++    gl.Flush();
++    draws_per_frame = draws - last_draws;
++    last_draws = draws;
++    frames++;
++    if (!uncapped) {
++        // The panel's vsync
++        using clock = std::chrono::steady_clock;
++        constexpr auto period = std::chrono::nanoseconds(16683333);
++        static clock::time_point next = clock::now();
++        const auto now = clock::now();
++        if (next > now)
++            std::this_thread::sleep_until(next);
++        else
++            next = now;
++        next += period;
++    }
++    return 1;
++}
++
++// Like IMGEGL, resolves extension functions only
++EXPORT(Address, eglGetProcAddress, const char *name) {
++    static const std::map<std::string, uint32_t> extensions = {
++        { "glBindVertexArrayOES", 0xAAA86BA0 },
++        { "glDeleteVertexArraysOES", 0xCA778EFB },
++        { "glGenVertexArraysOES", 0x9980D6AE },
++    };
++    static std::map<uint32_t, Address> stubs;
++    const auto it = extensions.find(name);
++    if (it == extensions.end())
++        return 0;
++    Address &stub = stubs[it->second];
++    if (!stub)
++        stub = *create_vtable({ it->second }, emuenv.mem).cast<Address>().get(emuenv.mem);
++    return stub;
++}
++
++EXPORT(uint32_t, eglWaitGL) {
++    return 1;
++}
++
++EXPORT(uint32_t, eglWaitNative, GLint engine) {
++    return 1;
++}
++
++// ------------------------------------------------------------------ libgpu_es4_ext
++
++EXPORT(uint32_t, PVRSRVInitializeAppHint, void *hint) {
++    return 1;
++}
++
++EXPORT(uint32_t, PVRSRVCreateVirtualAppHint, const void *hint) {
++    return 1;
++}
+diff --git a/vita3k/nids/include/nids/nids.inc b/vita3k/nids/include/nids/nids.inc
+index 6d2385a..d560cee 100644
+--- a/vita3k/nids/include/nids/nids.inc
++++ b/vita3k/nids/include/nids/nids.inc
+@@ -7756,3 +7756,191 @@ NID(sceWlanGetWakeOnTargetProcess, 0x18E6AFB2)
+ NID(sceWlanRegisterCallback, 0xAA2E46F6)
+ NID(sceWlanSetConfiguration, 0xDBE8AEF2)
+ NID(sceWlanUnregisterCallback, 0x826DC04F)
++// Module "libGLESv2" (PVR_PSP2)
++NID(glActiveTexture, 0x25EE05B6)
++NID(glAttachShader, 0x73443D1C)
++NID(glBindAttribLocation, 0xC705E418)
++NID(glBindBuffer, 0x92326F33)
++NID(glBindFramebuffer, 0xEB77AF9F)
++NID(glBindRenderbuffer, 0xCCE43CA8)
++NID(glBindTexture, 0xCB5B4998)
++NID(glBindVertexArrayOES, 0xAAA86BA0)
++NID(glBlendColor, 0x666D119A)
++NID(glBlendEquation, 0xABBDA7B3)
++NID(glBlendEquationSeparate, 0xF0EDDF80)
++NID(glBlendFunc, 0x9C60A0B7)
++NID(glBlendFuncSeparate, 0xB7B96102)
++NID(glBufferData, 0x45B69004)
++NID(glBufferSubData, 0x7C4399A4)
++NID(glCheckFramebufferStatus, 0x1E60E2AC)
++NID(glClear, 0xFD616E54)
++NID(glClearColor, 0xE158C2DF)
++NID(glClearDepthf, 0xDE3A6A0B)
++NID(glClearStencil, 0x625CAA3E)
++NID(glColorMask, 0x612AE292)
++NID(glCompileShader, 0xC6D87A4A)
++NID(glCompressedTexImage2D, 0xEA17995E)
++NID(glCompressedTexSubImage2D, 0xA87590BC)
++NID(glCopyTexImage2D, 0xC7E233A0)
++NID(glCopyTexSubImage2D, 0x8453ECE1)
++NID(glCreateProgram, 0xE44D423F)
++NID(glCreateShader, 0xD871D1CA)
++NID(glCullFace, 0x2EE31A8F)
++NID(glDeleteBuffers, 0xC49399D4)
++NID(glDeleteFramebuffers, 0x4D459180)
++NID(glDeleteProgram, 0x9307F3B6)
++NID(glDeleteRenderbuffers, 0xF40183F5)
++NID(glDeleteShader, 0x8C508262)
++NID(glDeleteTextures, 0x2D3B8D28)
++NID(glDeleteVertexArraysOES, 0xCA778EFB)
++NID(glDepthFunc, 0xD4026C17)
++NID(glDepthMask, 0xDB12CAB1)
++NID(glDepthRangef, 0xE0F36296)
++NID(glDetachShader, 0xE12CB853)
++NID(glDisable, 0x062DC4A1)
++NID(glDisableVertexAttribArray, 0x04A45F42)
++NID(glDiscardFramebufferEXT, 0x7A291FC1)
++NID(glDrawArrays, 0xCCDE88D5)
++NID(glDrawElements, 0xDEB4664C)
++NID(glEGLImageTargetRenderbufferStorageOES, 0x03C19A8E)
++NID(glEGLImageTargetTexture2DOES, 0xF305F58D)
++NID(glEnable, 0xE49E018E)
++NID(glEnableVertexAttribArray, 0xBE2D4A9A)
++NID(glFinish, 0x77190A10)
++NID(glFlush, 0x1F6B9106)
++NID(glFramebufferRenderbuffer, 0x13F7D86B)
++NID(glFramebufferTexture2D, 0x8C9865DF)
++NID(glFramebufferTexture2DMultisampleIMG, 0x0B847926)
++NID(glFrontFace, 0x896B5409)
++NID(glGenBuffers, 0x411E5F05)
++NID(glGenFramebuffers, 0x99E98BA1)
++NID(glGenRenderbuffers, 0x2B371E22)
++NID(glGenTextures, 0xF904C8A9)
++NID(glGenVertexArraysOES, 0x9980D6AE)
++NID(glGenerateMipmap, 0x09711861)
++NID(glGetActiveAttrib, 0xA6CB93AF)
++NID(glGetActiveUniform, 0x50D3D6A9)
++NID(glGetAttachedShaders, 0x9C4EC92F)
++NID(glGetAttribLocation, 0x2303225D)
++NID(glGetBooleanv, 0x919FBCB7)
++NID(glGetBufferParameteriv, 0x9556172D)
++NID(glGetBufferPointervOES, 0xEA66744F)
++NID(glGetError, 0xC8C03673)
++NID(glGetFloatv, 0xDA2636B7)
++NID(glGetFramebufferAttachmentParameteriv, 0x3016648A)
++NID(glGetIntegerv, 0xD9448BAD)
++NID(glGetProgramBinaryOES, 0x9AAD9BDC)
++NID(glGetProgramInfoLog, 0x8045DA32)
++NID(glGetProgramiv, 0xCA4AC77B)
++NID(glGetRenderbufferParameteriv, 0x5FC9CFAB)
++NID(glGetShaderInfoLog, 0xD3457554)
++NID(glGetShaderPrecisionFormat, 0x6C12FE09)
++NID(glGetShaderSource, 0xF14E9C03)
++NID(glGetShaderiv, 0xC5FB8D46)
++NID(glGetString, 0xF214B167)
++NID(glGetTexParameterfv, 0x6671C2A4)
++NID(glGetTexParameteriv, 0x4B6BB901)
++NID(glGetUniformLocation, 0xF2D62010)
++NID(glGetUniformfv, 0x3E157E66)
++NID(glGetUniformiv, 0x5E3C0B3E)
++NID(glGetVertexAttribPointerv, 0xF12B5FB0)
++NID(glGetVertexAttribfv, 0x9F73C97F)
++NID(glGetVertexAttribiv, 0xCFE1A3B4)
++NID(glHint, 0x6648D437)
++NID(glIsBuffer, 0x8167B523)
++NID(glIsEnabled, 0xD8725045)
++NID(glIsFramebuffer, 0xFF9CDAAD)
++NID(glIsProgram, 0x729620C0)
++NID(glIsRenderbuffer, 0x1DCFE0A8)
++NID(glIsShader, 0xB8BB6E18)
++NID(glIsTexture, 0xB19483E6)
++NID(glIsVertexArrayOES, 0x4D962148)
++NID(glLineWidth, 0x7D9E059E)
++NID(glLinkProgram, 0xA1BB2C9D)
++NID(glMapBufferOES, 0x3A7D99FF)
++NID(glMultiDrawArraysEXT, 0x262683C3)
++NID(glMultiDrawElementsEXT, 0xB8F7D74A)
++NID(glPixelStorei, 0x5F83AB8A)
++NID(glPolygonOffset, 0x8EC1C847)
++NID(glProgramBinaryOES, 0x82C9B0D8)
++NID(glReadPixels, 0x7210A817)
++NID(glReleaseShaderCompiler, 0xECAC91AF)
++NID(glRenderbufferStorage, 0x768C7D2C)
++NID(glRenderbufferStorageMultisampleIMG, 0xECA44FE8)
++NID(glSampleCoverage, 0x25147503)
++NID(glScissor, 0xA7ED2287)
++NID(glShaderBinary, 0xAF66D3C3)
++NID(glShaderSource, 0x4DB51DE5)
++NID(glStencilFunc, 0x4EC05FD3)
++NID(glStencilFuncSeparate, 0x2D105CEA)
++NID(glStencilMask, 0xE15DF15D)
++NID(glStencilMaskSeparate, 0x688F68A6)
++NID(glStencilOp, 0x7C28FCC4)
++NID(glStencilOpSeparate, 0x874968BE)
++NID(glTexImage2D, 0xED60A540)
++NID(glTexParameterf, 0x0AE8AE0F)
++NID(glTexParameterfv, 0x177054F1)
++NID(glTexParameteri, 0x9D3BCD17)
++NID(glTexParameteriv, 0xCF7F0CE8)
++NID(glTexSubImage2D, 0x05438A86)
++NID(glUniform1f, 0xB3E0C8EC)
++NID(glUniform1fv, 0x48C40A03)
++NID(glUniform1i, 0x2D5C8DF7)
++NID(glUniform1iv, 0x0ADACCF2)
++NID(glUniform2f, 0x5A1F9B7C)
++NID(glUniform2fv, 0xFFBEB046)
++NID(glUniform2i, 0xF91D7F2B)
++NID(glUniform2iv, 0x2BD6D869)
++NID(glUniform3f, 0xCEAD46EA)
++NID(glUniform3fv, 0x77A7BD2A)
++NID(glUniform3i, 0xCFEB618A)
++NID(glUniform3iv, 0x64209852)
++NID(glUniform4f, 0x6BA3AC9A)
++NID(glUniform4fv, 0x303F92BD)
++NID(glUniform4i, 0x78795659)
++NID(glUniform4iv, 0xD8BA0FC7)
++NID(glUniformMatrix2fv, 0x882A4817)
++NID(glUniformMatrix3fv, 0x24FFEEB3)
++NID(glUniformMatrix4fv, 0x29D3F355)
++NID(glUnmapBufferOES, 0x822AE051)
++NID(glUseProgram, 0xD972A7BC)
++NID(glValidateProgram, 0x71DB1798)
++NID(glVertexAttrib1f, 0xC3A7D41D)
++NID(glVertexAttrib1fv, 0xB13B9680)
++NID(glVertexAttrib2f, 0x8661303D)
++NID(glVertexAttrib2fv, 0xF6D05E3B)
++NID(glVertexAttrib3f, 0xF314F7E0)
++NID(glVertexAttrib3fv, 0xAE3D9DB8)
++NID(glVertexAttrib4f, 0x39177628)
++NID(glVertexAttrib4fv, 0xFEC966A7)
++NID(glVertexAttribPointer, 0x6D4FAFD2)
++NID(glViewport, 0x5D13E22B)
++// Module "libIMGEGL" (PVR_PSP2)
++NID(eglBindAPI, 0x37C31BA8)
++NID(eglChooseConfig, 0xC99B47E7)
++NID(eglCreateContext, 0xA1037C4E)
++NID(eglCreateWindowSurface, 0x4B86317A)
++NID(eglCreatePbufferSurface, 0x24806915)
++NID(eglDestroyContext, 0x48327C18)
++NID(eglDestroySurface, 0xBF950D4F)
++NID(eglGetConfigAttrib, 0x33A55EAB)
++NID(eglGetConfigs, 0x376A1FAC)
++NID(eglGetCurrentContext, 0xC0B5E867)
++NID(eglGetCurrentDisplay, 0xD37F0094)
++NID(eglGetCurrentSurface, 0xC0846221)
++NID(eglGetDisplay, 0x1AC9217F)
++NID(eglGetError, 0x05B99654)
++NID(eglGetProcAddress, 0x249A431A)
++NID(eglInitialize, 0xFA375DB4)
++NID(eglMakeCurrent, 0xDE064245)
++NID(eglQueryAPI, 0x5EF4C0F1)
++NID(eglQueryString, 0x3A566D7A)
++NID(eglQuerySurface, 0xE996DE60)
++NID(eglSwapBuffers, 0x02AB000E)
++NID(eglSwapInterval, 0x2A1D182B)
++NID(eglTerminate, 0xEB997F00)
++NID(eglWaitGL, 0x6B8A24F6)
++NID(eglWaitNative, 0x75A03EDD)
++// Module "libgpu_es4_ext" (PVR_PSP2)
++NID(PVRSRVCreateVirtualAppHint, 0x90FD340D)
++NID(PVRSRVInitializeAppHint, 0x1DEFDAB5)

@@ -1,92 +1,99 @@
 # mkxp-z on PlayStation Vita
 
 This directory holds the Vita target for mkxp-z: a Meson cross file, the
-dependency bootstrap, VPK packaging, and this note. The port strategy,
-tiering, and decision register live in the parent project:
+dependency bootstrap, VPK packaging, a test bench and this note. The port
+strategy and decision register live in the parent project:
 [RPG-Player](https://github.com/JohanDevl/RPG-Player) (PRD §5, §12).
 
-## Layout
+## Installing on a console
+
+The console needs taiHEN/HENkaku with unsafe homebrew enabled.
+
+1. Install `mkxp-z.vpk`.
+2. Extract `ruby-stdlib.zip` and copy its `ruby` folder to `ux0:data/RPGPlayer/ruby/`.
+   Replace the old one when the VPK is updated: both come from the same build.
+3. Copy the PVR_PSP2 v3.9 modules (`libGLESv2.suprx`, `libIMGEGL.suprx`,
+   `libgpu_es4_ext.suprx`, `libpvrPSP2_WSEGL.suprx`, `libpvr2d.suprx`) to
+   `ur0:data/external/`, from its
+   [releases](https://github.com/GrapheneCt/PVR_PSP2/releases). They are not in
+   this tree nor in the VPK: they are a port of Imagination's proprietary driver,
+   and "distributed on GitHub" is not "licensed for redistribution".
+4. `ur0:data/external/libshacccg.suprx` is needed too (ShaRKBR33D installs it).
+5. Copy the game folder (the one with `Game.ini`) to `ux0:data/RPGPlayer/games/`.
+
+| Path under `ux0:data/RPGPlayer/` | Content |
+|---|---|
+| `games/<folder>/` | the games |
+| `saves/<game title>/` | saves, key bindings, the user's `mkxp.json` |
+| `config/boot.json` | `{"game": "<folder>"}` picks the game to start |
+| `boot.log`, `boot.prev.log` | log of this run and of the previous one |
+
+Buttons: cross confirms (C), circle cancels (B), triangle X, START opens the
+menu (A), SELECT Z, L/R page, the right stick is X/Y, d-pad or left stick move.
+
+Script errors are shown on screen and written to `boot.log`, with the original
+exception when the game's scripts wrap it in another one.
+
+## Building
+
+```bash
+platform/vita/emu/vita-emu.sh setup    # Docker: SDK, dependencies, emulator
+platform/vita/emu/vita-emu.sh build    # VPK in build-vita/platform/vita/
+```
+
+Inside an existing VitaSDK, `build-deps.sh` then `build.sh` do the same.
 
 | File | Purpose |
 |---|---|
 | `vita-cross.txt` | Meson cross file for VitaSDK (`arm-vita-eabi`, `-Wl,-q`) |
-| `build-deps.sh` | Builds SDL2(+PIB), SDL2_sound, uchardet, ruby into the VitaSDK sysroot |
-| `build.sh` | `meson setup` + `meson compile`, produces `mkxp-z.vpk` |
-| `meson.build` | VPK packaging (`vita-elf-create` → `vita-make-fself` → `vita-pack-vpk`) |
-| `sce_sys/` | LiveArea assets (placeholder icon derived from mkxp-z's icon) |
+| `build-deps.sh` | PVR_PSP2 headers and stubs, SDL2 (PVR backend), SDL2_sound, uchardet, fluidlite, ruby |
+| `patches/` | Patches applied to the pinned Ruby commit, one problem each |
+| `build.sh` | `meson setup` + `meson compile`, produces the VPK and the stdlib |
+| `meson.build` | VPK packaging (`vita-elf-create`, `vita-make-fself`, `make-vpk.sh`) |
+| `emu/` | The test bench below |
 
-## Quick start (Docker)
+The interpreter is **Ruby 3.1**, the version Essentials v20+ games ship, from
+[JohanDevl/ruby3.1-vita](https://github.com/JohanDevl/ruby3.1-vita). Set
+`MRI_VERSION=2.7` for both scripts to fall back to the 2.7 scaffold (it needs
+autoconf 2.69).
+
+## Test bench
+
+`emu/` runs the real VPK in a headless [Vita3K](https://vita3k.org), with the
+PVR driver replaced by an implementation of its GLES2/EGL exports on top of the
+host's Mesa (`vita3k.patch`). Buttons, screenshots and statistics go through a
+socket.
 
 ```bash
-docker run --rm -v "$PWD:/work" -w /work vitasdk/vitasdk bash -c '
-    apt-get update -qq && apt-get install -y -qq ruby-full autoconf bison xxd meson ninja-build
-    # ruby 2.7 needs autoconf 2.69
-    curl -sL http://ftp.gnu.org/gnu/autoconf/autoconf-2.69.tar.gz | tar xz -C /tmp
-    (cd /tmp/autoconf-2.69 && ./configure --prefix=/opt/ac269 && make && make install)
-    platform/vita/build-deps.sh
-    platform/vita/build.sh'
+platform/vita/emu/vita-emu.sh smoke                    # engine checks
+platform/vita/emu/vita-emu.sh game ~/Games/MyGame      # any game folder
+platform/vita/emu/vita-emu.sh cmd press cross 4 20     # 4 frames down, 20 up
+platform/vita/emu/vita-emu.sh shot /tmp/screen.png
+platform/vita/emu/vita-emu.sh log 50
 ```
 
-## Build configuration
+`emu/essentials/` fills a checkout of
+[Pokémon Essentials](https://github.com/Maruno17/pokemon-essentials) with
+synthetic maps, images and sounds, to play its scripts for real.
 
-The canonical option set (see `build.sh` for the rationale of each):
-`gfx_backend=gles`, `use_miniffi=false`, `enable-https=false`,
-`mri_version=2.7`, `shared_fluid=true`.
+What it does not cover: the PVR driver itself and its shader compiler, the speed
+of the console, and the exact amount of memory a given console grants.
 
-The interpreter is **Ruby 3.1** — the version Essentials v20+ games ship
-(PRD Q6/M4b) — built from
-[JohanDevl/ruby3.1-vita](https://github.com/JohanDevl/ruby3.1-vita):
-mkxp-z's own ruby 3.1.3 fork (their RGSS compatibility patches included)
-plus the Vita platform layer, whose SceFiber coroutine approach follows
-[sinister-kid/ruby2.7-vita](https://github.com/sinister-kid/ruby2.7-vita)
-(PRD D4). Set `MRI_VERSION=2.7` for both scripts to fall back to the
-2.7 scaffold. The pure-ruby stdlib is packaged into the VPK at
-`app0:ruby`.
+## Memory
 
-**The SceFiber/GC behavior on 3.1 is compile-proven only** — fibers,
-stack scanning, and kernel memblock bookkeeping are exactly the things
-that only hardware can validate (PRD: feasibility at M0b, proof at M4b).
-
-## Graphics path
-
-GLES2 is provided by **PVR_PSP2 (Piglet)** through the **pib** wrapper
-(PRD D6: PVR primary). VitaSDK's stock SDL2 is built with every OpenGL
-backend disabled, so `build-deps.sh` rebuilds SDL2 2.32.8 with
-`SDL_VIDEO_VITA_PIB=ON`.
-
-At **runtime** the PVR_PSP2 `.suprx` modules (`libGLESv2.suprx`,
-`libIMGEGL.suprx`, `libpvrPSP2_WSEGL.suprx`, `libgpu_es4_ext.suprx`, and
-`libpib.suprx`) must be present. **They are deliberately not committed to
-this tree**: they are a port of Imagination's proprietary driver and
-"distributed on GitHub" is not "licensed for redistribution" (PRD D6/§10.4
-— the same standard that keeps Sony's `psp2cgc.exe` out). Until provenance
-is settled, fetch them yourself from the
-[PVR_PSP2 releases](https://github.com/GrapheneCt/PVR_PSP2/releases) and
-place them in `ux0:data/RPGPlayer/module/` (or the VPK's `module/`
-directory if you build a bundle for personal use).
-
-The fallback backend is vitaGL (PRD D6 revisit clause): far more active,
-but hard-caps textures at 4096 px and requires every user to extract
-`libshacccg.suprx` from their own console.
-
-## Status
-
-This target currently aims at **M2** of the PRD delivery plan: cross
-compile, link, produce a VPK. It is not yet expected to boot a game.
-Hardware bring-up (M4: vanilla RMXP project to title screen) is the next
-gate, and needs on-device measurements (PRD Q1–Q7) before further work.
+`param.sfo` asks for the extended budget. `src/vita/vita-mem.cpp` sizes the
+newlib heap (Ruby and the engine) to what is free at start minus what the GPU
+driver, the thread stacks and the fiber stacks need, and logs it.
 
 ## Licensing
 
 GPLv2+ like the rest of mkxp-z. `enable-https=false` keeps mkxp-z's own
-HTTPS/OpenSSL dependency out (PRD §10.3), and the Ruby 3.1 build excludes
-the openssl extension (`--with-out-ext=openssl` in its `configure-vita`),
-so no OpenSSL code reaches the binary. (The legacy 2.7 scaffold path
-still links libcrypto through its openssl ext — a reason to prefer 3.1
-for distribution too.) No Sony or Imagination proprietary binaries are
-in this tree.
+HTTPS/OpenSSL dependency out (PRD §10.3), and the Ruby 3.1 build excludes the
+openssl extension, so no OpenSSL code reaches the binary. (The legacy 2.7
+scaffold still links libcrypto.) No Sony or Imagination proprietary binaries
+are in this tree.
 
 Portions of the platform approach are informed by
-[LiEnby/mkxp-vita](https://github.com/LiEnby/mkxp-vita) (GPL-2.0), read as
-a reference map; and the Ruby scaffold is
+[LiEnby/mkxp-vita](https://github.com/LiEnby/mkxp-vita) (GPL-2.0), read as a
+reference map; and the 2.7 scaffold is
 [sinister-kid/ruby2.7-vita](https://github.com/sinister-kid/ruby2.7-vita).

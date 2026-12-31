@@ -155,7 +155,7 @@ def ui(name):
     plain(name, 128, 64, full=True)
 
 
-for n in set(re.findall(r'"Graphics/(UI/[^"]+)"', SCRIPTS)):
+for n in set(re.findall(r'"Graphics/(UI/[^"]+)"', SCRIPTS)) | {"UI/" + n for n in re.findall(r'RPG::Cache\.ui\("([^"]+)"', SCRIPTS)}:
     if n.endswith("/") or n.endswith("_"):
         continue
     if "%" in n:
