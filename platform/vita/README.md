@@ -20,6 +20,8 @@ The console needs taiHEN/HENkaku with unsafe homebrew enabled.
    and "distributed on GitHub" is not "licensed for redistribution".
 4. `ur0:data/external/libshacccg.suprx` is needed too (ShaRKBR33D installs it).
 5. Copy the game folder (the one with `Game.ini`) to `ux0:data/RPGPlayer/games/`.
+   Archives extracted on a Mac can have decomposed accents in file names; the
+   first start renames those files to what the game asks for.
 
 | Path under `ux0:data/RPGPlayer/` | Content |
 |---|---|
