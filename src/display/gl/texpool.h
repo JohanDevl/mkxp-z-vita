@@ -37,6 +37,13 @@ public:
 
 	void disable();
 
+	/* Deletes the cached objects */
+	void clear();
+
+	/* Call before drawing into obj. On the Vita the driver may be out of
+	 * memory at that point; makes room, or throws. */
+	void ensureReady(TEXFBO &obj);
+
 private:
 	TexPoolPrivate *p;
 };

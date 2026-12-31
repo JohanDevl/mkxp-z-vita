@@ -21,6 +21,9 @@
 
 #include "texpool.h"
 #include "exception.h"
+#ifdef __vita__
+#include "vita/vita-gl.h"
+#endif
 #include "sharedstate.h"
 #include "glstate.h"
 #include "boost-hash.h"
@@ -121,6 +124,9 @@ TEXFBO TexPool::request(int width, int height)
 		p->memSize -= byteCount(size);
 		--p->objCount;
 
+		/* A new image for the texture also discards its render target */
+		cnode.obj.ready = false;
+
 //		Debug() << "TexPool: <?+> (" << width << height << ")";
 
 		return cnode.obj;
@@ -206,6 +212,51 @@ void TexPool::release(TEXFBO &obj)
 	++p->objCount;
 
 //	Debug() << "TexPool: <!+> (" << obj.width << obj.height << ") Current size:" << p->memSize;
+}
+
+void TexPool::clear()
+{
+	for (TEXFBO &obj : p->priorityQueue)
+		TEXFBO::fini(obj);
+
+	p->priorityQueue.clear();
+	p->poolHash = BoostHash<Size, CNodeList>();
+	p->memSize = 0;
+	p->objCount = 0;
+}
+
+void TexPool::ensureReady(TEXFBO &obj)
+{
+#ifdef __vita__
+	if (obj.ready)
+		return;
+
+	FBO::bind(obj.fbo);
+	if (!vitaFramebufferReady())
+	{
+		/* The failed framebuffer must not be bound again */
+		FBO::unbind();
+		FBO::del(obj.fbo);
+		clear();
+
+		obj.fbo = FBO::gen();
+		TEXFBO::linkFBO(obj);
+
+		if (!vitaFramebufferReady())
+		{
+			FBO::unbind();
+			FBO::del(obj.fbo);
+			obj.fbo = FBO::ID(0);
+
+			throw Exception(Exception::MKXPError,
+			                "The GPU driver is out of memory (%dx%d bitmap)",
+			                obj.width, obj.height);
+		}
+	}
+	obj.ready = true;
+#else
+	(void)obj;
+#endif
 }
 
 void TexPool::disable()

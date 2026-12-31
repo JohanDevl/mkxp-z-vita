@@ -423,6 +423,8 @@ struct BitmapPrivate
     
     void bindFBO()
     {
+        if (!animation.enabled)
+            shState->texPool().ensureReady(gl);
         FBO::bind((animation.enabled) ? animation.currentFrame().fbo : gl.fbo);
     }
     

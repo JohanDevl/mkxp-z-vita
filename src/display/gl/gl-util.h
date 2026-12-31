@@ -216,8 +216,11 @@ struct TEXFBO
 
 	TEXFBO *selfHires;
 
+	/* Drawing into fbo is known to work */
+	bool ready;
+
 	TEXFBO()
-	    : tex(0), fbo(0), width(0), height(0), selfHires(nullptr)
+	    : tex(0), fbo(0), width(0), height(0), selfHires(nullptr), ready(false)
 	{}
 
 	bool operator==(const TEXFBO &other) const

@@ -31,14 +31,14 @@ unsigned int sceLibcHeapSize = 32 * MiB;
 
 /* What the process needs from the main memory besides the newlib heap:
  *   32 MiB  the SceLibc heap above
- *    4 MiB  the GPU driver's own memory
+ *   16 MiB  the GPU driver's own memory (vita-gl.cpp)
  *   40 MiB  thread stacks (8 for the script thread), modules, fiber stacks
  *           (324 KiB each)
  *   48 MiB  render targets: the driver takes at least 72 KiB of main
  *           memory for every texture that is drawn into, and mkxp has one
  *           per bitmap, so this covers about 650 of them
  * Textures themselves live in the separate video memory. */
-static const int RESERVE = 124 * MiB;
+static const int RESERVE = 136 * MiB;
 /* A full Essentials game (Pokémon Decay) keeps 145 MiB of the heap busy:
  * 27 for the engine and the sound font, 68 for the compiled scripts, 45 for
  * the battle animations. */

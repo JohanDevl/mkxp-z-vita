@@ -25,6 +25,7 @@
 #include "glstate.h"
 #include "quad.h"
 #include "config.h"
+#include "texpool.h"
 #include "etc.h"
 
 namespace FBO
@@ -270,11 +271,13 @@ void blitBegin(TEXFBO &target, bool preferHires, int scaleIsSpecial)
 	if (preferHires && target.selfHires != nullptr) {
 		blitDstWidthHires = target.selfHires->width;
 		blitDstHeightHires = target.selfHires->height;
+		shState->texPool().ensureReady(*target.selfHires);
 		_blitBegin(target.selfHires->fbo, Vec2i(target.selfHires->width, target.selfHires->height), scaleIsSpecial);
 	}
 	else {
 		blitDstWidthHires = blitDstWidthLores;
 		blitDstHeightHires = blitDstHeightLores;
+		shState->texPool().ensureReady(target);
 		_blitBegin(target.fbo, Vec2i(target.width, target.height), scaleIsSpecial);
 	}
 }

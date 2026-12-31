@@ -96,6 +96,10 @@ of the console, and the exact amount of memory a given console grants.
 newlib heap (Ruby and the engine) to what is free at start minus what the GPU
 driver, the thread stacks and the fiber stacks need, and logs it.
 
+The driver has a block of its own, 4 MiB by default, that only fits two render
+targets on top of the screen; `src/vita/vita-gl.cpp` raises it to 16 MiB, for about
+230 bitmaps that are drawn to at the same time.
+
 ## Licensing
 
 GPLv2+ like the rest of mkxp-z. `enable-https=false` keeps mkxp-z's own

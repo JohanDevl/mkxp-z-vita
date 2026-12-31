@@ -53,7 +53,7 @@ check('draw_text') { b = Bitmap.new(200, 40); b.draw_text(0, 0, 200, 40, 'Héllo
 check('hue change') { b = Bitmap.new(8, 8); b.fill_rect(b.rect, Color.new(255, 0, 0)); b.hue_change(120); c = b.get_pixel(2, 2); c.green > 200 && c.red < 60 }
 check('raw_data') { b = Bitmap.new(4, 4); b.fill_rect(b.rect, Color.new(1, 2, 3)); d = b.raw_data; d.bytesize == 64 && d.getbyte(1) == 2 }
 check('big tileset 256x8192') { b = Bitmap.new(256, 8192); b.fill_rect(0, 8000, 32, 32, Color.new(9, 9, 9)); b.get_pixel(1, 8001).red == 9 rescue $!.message }
-check('300 bitmaps') { a = Array.new(300) { Bitmap.new(64, 64) }; a.each { |b| b.fill_rect(b.rect, Color.new(5, 6, 7)) }; r = a.last.get_pixel(1, 1).blue == 7; a.each(&:dispose); r }
+check('200 bitmaps') { a = Array.new(200) { Bitmap.new(64, 64) }; a.each { |b| b.fill_rect(b.rect, Color.new(5, 6, 7)) }; r = a.last.get_pixel(1, 1).blue == 7; a.each(&:dispose); r }
 check('snap_to_bitmap') { Graphics.snap_to_bitmap.width == Graphics.width }
 check('audio se wav') { Audio.se_play('Audio/SE/beep', 80, 100); true }
 check('audio bgm ogg') { t = System.uptime; Audio.bgm_play('Audio/BGM/tone', 80, 100); n = 0; (Graphics.update; n += 1) while Audio.bgm_pos <= 0 && n < 200; System.puts(format('TEST bgm started after %d frames, %.2f s, pos %.2f', n, System.uptime - t, Audio.bgm_pos)); a = Audio.bgm_pos; 40.times { Graphics.update }; b = Audio.bgm_pos; System.puts(format('TEST bgm advanced %.2f s in 40 frames', b - a)); n < 200 && b > a }
