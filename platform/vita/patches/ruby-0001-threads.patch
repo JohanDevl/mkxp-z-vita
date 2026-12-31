@@ -1,0 +1,42 @@
+diff --git a/thread_pthread.c b/thread_pthread.c
+index 384a8d6..8512335 100644
+--- a/thread_pthread.c
++++ b/thread_pthread.c
+@@ -48,6 +48,7 @@
+ #endif
+ 
+ #ifdef __vita__
++#include "vita_mem_impl.h"
+ #define getpagesize() 4096
+ #endif
+ 
+@@ -1018,6 +1019,18 @@ native_thread_init_stack(rb_thread_t *th)
+ 	    th->ec->machine.stack_start = (VALUE *)&curr;
+ 	    th->ec->machine.stack_maxsize = size - diff;
+ 	}
++#elif defined(__vita__)
++        /* No pthread call reports the stack, the kernel does. When its
++         * answer does not contain a live local, the size that
++         * native_thread_create stored stays in place. */
++        void *base = NULL;
++        size_t size = 0;
++        vita_get_thread_stack_bounds(&base, &size);
++        th->ec->machine.stack_start = (VALUE *)&curr;
++        if (base && (char *)&curr > (char *)base && (char *)&curr < (char *)base + size) {
++            size_t left = (size_t)((char *)&curr - (char *)base);
++            th->ec->machine.stack_maxsize = left - space_size(left);
++        }
+ #else
+ 	rb_raise(rb_eNotImpError, "ruby engine can initialize only in the main thread");
+ #endif
+@@ -1195,7 +1208,9 @@ native_thread_create(rb_thread_t *th)
+ 	CHECK_ERR(pthread_attr_setstacksize(&attr, stack_size));
+ # endif
+ 
+-# ifdef HAVE_PTHREAD_ATTR_SETINHERITSCHED
++# if defined(HAVE_PTHREAD_ATTR_SETINHERITSCHED) && !defined(__vita__)
++        /* Vita: the parent is a native thread, its priority is not one
++         * sceKernelCreateThread accepts; the attribute default is. */
+ 	CHECK_ERR(pthread_attr_setinheritsched(&attr, PTHREAD_INHERIT_SCHED));
+ # endif
+ 	CHECK_ERR(pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED));
