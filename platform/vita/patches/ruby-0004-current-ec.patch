@@ -1,0 +1,77 @@
+diff --git a/ractor_core.h b/ractor_core.h
+index 7673607..eb95ac5 100644
+--- a/ractor_core.h
++++ b/ractor_core.h
+@@ -261,7 +261,7 @@ static inline void
+ rb_ractor_set_current_ec(rb_ractor_t *cr, rb_execution_context_t *ec)
+ {
+ #ifdef RB_THREAD_LOCAL_SPECIFIER
+-  #ifdef __APPLE__
++  #if defined(__APPLE__) || defined(__vita__)
+     rb_current_ec_set(ec);
+   #else
+     ruby_current_ec = ec;
+diff --git a/thread_pthread.h b/thread_pthread.h
+index 2ac3540..5f17440 100644
+--- a/thread_pthread.h
++++ b/thread_pthread.h
+@@ -100,7 +100,7 @@ native_tls_set(native_tls_key_t key, void *ptr)
+ 
+ RUBY_SYMBOL_EXPORT_BEGIN
+ #ifdef RB_THREAD_LOCAL_SPECIFIER
+-  #ifdef __APPLE__
++  # if defined(__APPLE__) || defined(__vita__)
+     // on Darwin, TLS can not be accessed across .so
+     struct rb_execution_context_struct *rb_current_ec(void);
+     void rb_current_ec_set(struct rb_execution_context_struct *);
+diff --git a/vm.c b/vm.c
+index 8ce8b27..af2c905 100644
+--- a/vm.c
++++ b/vm.c
+@@ -418,6 +418,33 @@ RB_THREAD_LOCAL_SPECIFIER rb_execution_context_t *ruby_current_ec;
+   {
+       ruby_current_ec = ec;
+   }
++#elif defined(__vita__)
++/* A thread local variable is emulated here, through pthread and the kernel's
++ * TLS, and this one is read all the time. Nearly every reader is the main
++ * thread, which is the first to set it. */
++#include <psp2/kernel/threadmgr.h>
++static SceUID main_thread_id;
++static rb_execution_context_t *main_thread_ec;
++
++rb_execution_context_t *
++rb_current_ec(void)
++{
++    return sceKernelGetThreadId() == main_thread_id ? main_thread_ec : ruby_current_ec;
++}
++
++void
++rb_current_ec_set(rb_execution_context_t *ec)
++{
++    const SceUID self = sceKernelGetThreadId();
++
++    if (!main_thread_id) main_thread_id = self;
++    if (self == main_thread_id) {
++        main_thread_ec = ec;
++    }
++    else {
++        ruby_current_ec = ec;
++    }
++}
+ #endif
+ 
+ #else
+diff --git a/vm_core.h b/vm_core.h
+index 11866b8..f7196eb 100644
+--- a/vm_core.h
++++ b/vm_core.h
+@@ -1864,7 +1864,7 @@ static inline rb_execution_context_t *
+ rb_current_execution_context(bool expect_ec)
+ {
+ #ifdef RB_THREAD_LOCAL_SPECIFIER
+-  #ifdef __APPLE__
++  #if defined(__APPLE__) || defined(__vita__)
+     rb_execution_context_t *ec = rb_current_ec();
+   #else
+     rb_execution_context_t *ec = ruby_current_ec;

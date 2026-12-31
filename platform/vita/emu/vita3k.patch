@@ -296,10 +296,10 @@ index 74b3ef1..0b1bdeb 100644
  
 diff --git a/vita3k/modules/PvrGles/PvrGles.cpp b/vita3k/modules/PvrGles/PvrGles.cpp
 new file mode 100644
-index 0000000..c21be2b
+index 0000000..d24ec35
 --- /dev/null
 +++ b/vita3k/modules/PvrGles/PvrGles.cpp
-@@ -0,0 +1,1599 @@
+@@ -0,0 +1,1631 @@
 +// GLES2/EGL HLE for the PVR_PSP2 driver modules, backed by the host's EGL + GLES2.
 +//
 +// Lets Vita3K run homebrew built against PVR_PSP2 (SDL2 VIDEO_VITA_PVR) without the driver
@@ -327,6 +327,7 @@ index 0000000..c21be2b
 +#include <chrono>
 +#include <condition_variable>
 +#include <cstdlib>
++#include <fstream>
 +#include <map>
 +#include <mutex>
 +#include <set>
@@ -744,6 +745,29 @@ index 0000000..c21be2b
 +
 +// ------------------------------------------------------------------ control socket
 +
++// The CPU of the thread that presents the frames, for the profiler
++std::atomic<CPUState *> render_cpu{ nullptr };
++
++// Samples its PC. The JIT only keeps it exact with cpu-opt off (emu.py start --precise).
++std::string profile(double seconds, const std::string &path) {
++    CPUState *const cpu = render_cpu;
++    if (!cpu)
++        return "error: nothing was presented yet";
++    std::map<uint64_t, uint32_t> hits;
++    uint32_t samples = 0;
++    const uint64_t first = frames;
++    const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
++    while (std::chrono::steady_clock::now() < end) {
++        hits[(static_cast<uint64_t>(cpu->get_lr()) << 32) | cpu->get_pc()]++;
++        samples++;
++        std::this_thread::sleep_for(std::chrono::microseconds(200));
++    }
++    std::ofstream out(path);
++    for (const auto &[at, count] : hits)
++        out << fmt::format("{:08x} {:08x} {}\n", static_cast<uint32_t>(at), static_cast<uint32_t>(at >> 32), count);
++    return fmt::format("{} samples, {} frames", samples, frames - first);
++}
++
 +uint32_t button_mask(const std::string &name) {
 +    static const std::map<std::string, uint32_t> names = {
 +        { "select", 0x1 }, { "start", 0x8 }, { "up", 0x10 }, { "right", 0x20 }, { "down", 0x40 }, { "left", 0x80 },
@@ -821,6 +845,12 @@ index 0000000..c21be2b
 +    }
 +    if (cmd == "stats")
 +        return stats();
++    if (cmd == "profile") {
++        // profile <seconds> <file>: "pc lr count" lines
++        double seconds = 5;
++        in >> seconds >> arg;
++        return profile(seconds, arg);
++    }
 +    return "error: unknown command";
 +}
 +
@@ -1845,6 +1875,8 @@ index 0000000..c21be2b
 +}
 +
 +EXPORT(uint32_t, eglSwapBuffers, uint32_t dpy, uint32_t surface) {
++    if (!render_cpu)
++        render_cpu = emuenv.kernel.get_thread(thread_id)->cpu.get();
 +    serve_screenshot();
 +    gl.Flush();
 +    draws_per_frame = draws - last_draws;

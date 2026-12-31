@@ -61,6 +61,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <errno.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -835,6 +836,13 @@ struct GraphicsPrivate {
     SDL_mutex *glResourceLock;
     bool multithreadedMode;
     
+    /* Every property of a sprite takes the lock, over a thousand times per
+     * frame when an Essentials map scrolls. As long as no thread but the one
+     * that owns the GL context has ever asked for it, counting is enough. */
+    const SDL_threadID glOwner;
+    std::atomic<int> glOwnerDepth;
+    std::atomic<bool> glShared;
+    
     /* Global list of all live Disposables
      * (disposed on reset) */
     IntruList<Disposable> dispList;
@@ -847,6 +855,7 @@ struct GraphicsPrivate {
     winSize(rtData->config.defScreenW, rtData->config.defScreenH),
     screen(scRes.x, scRes.y), threadData(rtData),
     glCtx(SDL_GL_GetCurrentContext()), multithreadedMode(true),
+    glOwner(SDL_ThreadID()), glOwnerDepth(0), glShared(false),
     frameRate(DEF_FRAMERATE), frameCount(0), brightness(255),
     fpsLimiter(frameRate), useFrameSkip(rtData->config.frameSkip), frozen(false),
     last_update(0), last_avg_update(0), backingScaleFactor(1), integerScaleFactor(0, 0),
@@ -1144,12 +1153,27 @@ struct GraphicsPrivate {
     void setLock(bool force = false) {
         if (!(force || multithreadedMode)) return;
         
+        if (SDL_ThreadID() == glOwner) {
+            if (glOwnerDepth++ > 0 || !glShared)
+                return;
+            glOwnerDepth = 0;
+        } else {
+            glShared = true;
+            while (glOwnerDepth > 0)
+                SDL_Delay(1);
+        }
+        
         SDL_LockMutex(glResourceLock);
         SDL_GL_MakeCurrent(threadData->window, threadData->glContext);
     }
     
     void releaseLock(bool force = false) {
         if (!(force || multithreadedMode)) return;
+        
+        if (SDL_ThreadID() == glOwner && glOwnerDepth > 0) {
+            --glOwnerDepth;
+            return;
+        }
         
         SDL_UnlockMutex(glResourceLock);
     }

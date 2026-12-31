@@ -79,6 +79,13 @@ synthetic maps, images and sounds, to play its scripts for real.
 What it does not cover: the PVR driver itself and its shader compiler, the speed
 of the console, and the exact amount of memory a given console grants.
 
+## Known limits
+
+- Only the main Ruby thread can use bitmaps, sprites and `Graphics`: the GL
+  context belongs to it. Other threads can do anything else.
+- `HTTPLite` raises on use, there is no network support.
+- No 2.7 build has been tested since the switch to Ruby 3.1.
+
 ## Memory
 
 `param.sfo` asks for the extended budget. `src/vita/vita-mem.cpp` sizes the
