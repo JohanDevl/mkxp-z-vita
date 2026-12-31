@@ -172,6 +172,11 @@ for n in set(re.findall(r'"(?:pictures|Pictures|Graphics/Pictures)/([^"#%]+)"', 
     plain(f"Pictures/{n}", 128, 64, full=True)
 for n in set(re.findall(r'"Graphics/(Battle animations/[^"#%]+)"', SCRIPTS)):
     plain(n, 64, 64)
+for n in set(re.findall(r'RPG::Cache\.transition\("([^"#]+)"', SCRIPTS)):
+    plain(f"Transitions/{n}", 512 if n.startswith("black") else 128, 384 if n.startswith("black") else 128, full=True)
+for n in set(re.findall(r'"(?:Graphics/)?Transitions/([^"#%]+)"', SCRIPTS)):
+    # A map for Graphics.transition: which pixels change first
+    save(f"Transitions/{n}", Image.linear_gradient("L").resize((512, 384)).convert("RGB"))
 for b in ("POKEBALL", "GREATBALL"):
     plain(f"Battle animations/ball_{b}", 256, 64, (8, 1))
     plain(f"Battle animations/ball_{b}_open", 32, 64)

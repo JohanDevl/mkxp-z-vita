@@ -105,8 +105,8 @@ names.each_with_index do |(id, name), order|
       System.puts("ESS player ready")
     RUBY
     map.events[2] = event[2, 'Talker', 20, 12, char: 'NPC 01', list: [cmd[101, 'Bonjour ! Ceci est un long texte accentué :'], cmd[401, 'été, garçon, Pokémon, œuf.']]]
-    map.events[3] = event[3, 'Wild', 22, 14, char: 'NPC 02', list: script["WildBattle.start(:RATTATA, 5)\nSystem.puts(\"ESS wild battle over\")"]]
-    map.events[4] = event[4, 'Trainer', 24, 14, char: 'NPC 03', list: script["TrainerBattle.start(:CAMPER, \"Liam\")\nSystem.puts(\"ESS trainer battle over\")"]]
+    map.events[3] = event[3, 'Wild', 22, 14, char: 'NPC 02', list: script["WildBattle.start(:RATTATA, 5)\nSystem.puts(\"ESS wild battle over\")\n$player.heal_party\n$game_player.turn_down"]]
+    map.events[4] = event[4, 'Trainer', 24, 14, char: 'NPC 03', list: script["TrainerBattle.start(:CAMPER, \"Liam\")\nSystem.puts(\"ESS trainer battle over\")\n$player.heal_party\n$game_player.turn_down"]]
     map.events[5] = event[5, 'Door', 20, 20, char: '', trigger: 1, list: [cmd[201, 0, 3, 8, 10, 0, 0]]]
     12.times { |i| e = event[10 + i, "Walker#{i}", 8 + i, 10 + i % 7, char: 'NPC 01']; e.pages[0].move_type = 1; map.events[10 + i] = e }
   end
