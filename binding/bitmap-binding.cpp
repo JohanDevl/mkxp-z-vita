@@ -27,10 +27,6 @@
 #include "font.h"
 #include "sharedstate.h"
 #include "graphics.h"
-#ifdef __vita__
-#include "debugwriter.h"
-#include "texpool.h"
-#endif
 
 #if RAPI_FULL > 187
 DEF_TYPE(Bitmap);
@@ -70,34 +66,8 @@ void bitmapInitProps(Bitmap *b, VALUE self) {
     );
 }
 
-#ifdef __vita__
-/* To Ruby a bitmap is a small object, so the ones a script drops without
- * disposing them pile up: a battle in Pokémon Essentials leaves 1.5 MiB
- * behind, and there are 112 MiB of video memory. Look for them each time the
- * bitmaps have grown by a fair amount. */
-void collectDroppedBitmaps() {
-    static const int64_t step = 16 * 1024 * 1024;
-    static int64_t base = 0;
-    const TexPool &pool = shState->texPool();
-    
-    const int64_t before = pool.liveSize();
-    if (before < base)
-        base = before;
-    if (before - base < step)
-        return;
-    
-    rb_gc();
-    base = pool.liveSize();
-    Debug() << "bitmaps:" << (int)(before >> 20) << "MiB, after GC" << (int)(base >> 20) << "MiB";
-}
-#endif
-
 RB_METHOD_GUARD(bitmapInitialize) {
     Bitmap *b = 0;
-    
-#ifdef __vita__
-    collectDroppedBitmaps();
-#endif
     
     if (argc == 1) {
         char *filename;
