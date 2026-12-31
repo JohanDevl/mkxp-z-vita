@@ -1167,6 +1167,27 @@ static void showExc(VALUE exc, const BacktraceData &btData) {
     std::string ms(640, '\0');
     snprintf(&ms[0], ms.size(), "Script '%s' line %s: %s occurred.\n\n%s",
              file.c_str(), line, RSTRING_PTR(name), RSTRING_PTR(msg));
+    ms.resize(strlen(ms.c_str()));
+    
+#if RAPI_FULL >= 210
+    /* Scripts often wrap an error in one of their own (EventScriptError in
+     * Pokémon Essentials) whose message says nothing: name the origin. */
+    for (int depth = 0; depth < 4; ++depth) {
+        exc = rb_funcall2(exc, rb_intern("cause"), 0, NULL);
+        if (NIL_P(exc))
+            break;
+        
+        VALUE cause = rb_sprintf("Caused by: %" PRIsVALUE " (%" PRIsVALUE ")",
+                                 exc, rb_class_path(rb_obj_class(exc)));
+        VALUE causeBt = rb_funcall2(exc, rb_intern("backtrace"), 0, NULL);
+        for (long i = 0; !NIL_P(causeBt) && i < RARRAY_LEN(causeBt) && i < 10; ++i)
+            rb_str_catf(cause, "\n\tfrom %" PRIsVALUE, rb_ary_entry(causeBt, i));
+        
+        Debug() << StringValueCStr(cause);
+        ms += "\n\n";
+        ms += RSTRING_PTR(cause);
+    }
+#endif
     
     showMsg(ms);
 }

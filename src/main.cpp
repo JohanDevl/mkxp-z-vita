@@ -672,13 +672,22 @@ int main(int argc, char *argv[]) {
     if (rtData.rqTermAck)
       SDL_WaitThread(rgssThread, 0);
     else
+#ifdef __vita__
+      Debug() << "The RGSS script seems to be stuck, force quitting.";
+#else
       SDL_ShowSimpleMessageBox(
           SDL_MESSAGEBOX_ERROR, conf.game.title.c_str(),
           std::string("The RGSS script seems to be stuck. "+conf.game.title+" will now force quit.").c_str(),
           win);
+#endif
 
     if (!rtData.rgssErrorMsg.empty()) {
       Debug() << rtData.rgssErrorMsg;
+#ifdef __vita__
+      /* The system dialog cannot share the GPU with the PVR driver;
+       * boot.log has the message. */
+      if (!rtData.glContext)
+#endif
       SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, conf.game.title.c_str(),
                                rtData.rgssErrorMsg.c_str(), win);
     }

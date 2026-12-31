@@ -46,6 +46,10 @@
 #endif
 
 #include "al-util.h"
+#ifdef __vita__
+#include "exception.h"
+#include "vita/vita-msgbox.h"
+#endif
 #include "debugwriter.h"
 
 #ifndef __APPLE__
@@ -796,6 +800,17 @@ void EventThread::showMessageBox(const char *body, int flags)
     // Don't break things if the window wants to close
     if (shState->rtData().rqTerm)
         return;
+    
+#ifdef __vita__
+    (void)flags;
+    try {
+        vitaShowMessageBox(body);
+    } catch (const Exception &e) {
+        Debug() << "Message box:" << e.msg;
+    }
+    resetInputStates();
+    return;
+#endif
     
     SDL_Event event;
     event.user.code = flags;
