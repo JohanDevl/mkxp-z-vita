@@ -56,13 +56,23 @@
 #include <psp2/kernel/clib.h>
 #include <taihen.h>
 #include <stdarg.h>
+#include "vita/vita-mem.h"
 
 /* Bring-up breadcrumbs: appended to ux0:data/RPGPlayer/boot.log so a
  * hardware crash can be bisected without a debugger. If the file does
  * not even appear, death happened before main() (heap allocation,
  * module resolution, newlib init). */
 void vitaBootLog(const char *msg) {
-    mkdir("ux0:data/RPGPlayer", 0777);
+    static bool started = false;
+    if (!started) {
+        /* One log per run; the previous one is kept, a crash is often
+         * only noticed after the next start. */
+        started = true;
+        mkdir("ux0:data/RPGPlayer", 0777);
+        remove("ux0:data/RPGPlayer/boot.prev.log");
+        rename("ux0:data/RPGPlayer/boot.log", "ux0:data/RPGPlayer/boot.prev.log");
+    }
+    /* Closed after every line: a crash must not lose the last ones. */
     FILE *f = fopen("ux0:data/RPGPlayer/boot.log", "a");
     if (f) {
         fputs(msg, f);
@@ -226,6 +236,9 @@ int rgssThreadFun(void *userdata) {
     return 0;
   }
   VITA_BOOTLOG("rgss: SharedState ok, starting scripts");
+#ifdef __vita__
+  vitaLogMemory("engine ready");
+#endif
 
   /* Start script execution */
   scriptBinding->execute();
@@ -288,25 +301,12 @@ static void setupWindowIcon(const Config &conf, SDL_Window *win) {
   }
 }
 
-#ifdef __vita__
-/* newlib's default heap (~32 MB) cannot hold an Essentials game; claim
- * most of the extended-memory budget (param.sfo sets ATTRIBUTE2=12).
- * The right ceiling is a PRD Q1 hardware measurement. */
-/* Bring-up probe value: 192 MiB died before main() on hardware
- * (no boot.log), consistent with the heap memblock allocation
- * failing. 96 MiB tests that hypothesis; tune upward once the real
- * budget (PRD Q1) is measured. */
-unsigned int _newlib_heap_size_user __attribute__((used)) = 96 * 1024 * 1024;
-/* The PVR driver modules allocate through the SceLibc heap (vs0
- * libc.suprx); its default is tiny and GLES2CreateGC's very first
- * malloc fails without this (driver log: "Can't alloc memory for the
- * gc"). */
-extern "C" unsigned int sceLibcHeapSize __attribute__((used)) ;
-unsigned int sceLibcHeapSize = 32 * 1024 * 1024;
-#endif
-
 int main(int argc, char *argv[]) {
     VITA_BOOTLOG("main: entered");
+#ifdef __vita__
+    vitaInstallMemoryHandler();
+    vitaLogMemory("main");
+#endif
 #ifdef __vita__
     /* SDL's PVR backend loads the GLES2 driver modules from
      * VITA_MODULE_PATH (default app0:module). We do not bundle the PVR

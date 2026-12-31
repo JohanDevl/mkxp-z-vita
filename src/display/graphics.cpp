@@ -19,6 +19,9 @@
  ** along with mkxp.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#ifdef __vita__
+#include "vita/vita-mem.h"
+#endif
 #include "graphics.h"
 
 #include "alstream.h"
@@ -1203,6 +1206,9 @@ void Graphics::update(bool checkForShutdown) {
     
     p->checkSyncLock();
     
+#ifdef __vita__
+    vitaTrackMemory();
+#endif
     
 #ifdef MKXPZ_STEAM
     if (STEAMSHIM_alive())

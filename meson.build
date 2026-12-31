@@ -74,6 +74,16 @@ if gfx_backend == 'gles'
         # direct-linked GLES2 core entry points (weak; bound when SDL
         # loads libGLESv2.suprx) - eglGetProcAddress is extensions-only
         global_dependencies += compilers['cpp'].find_library('libGLESv2_stub_weak')
+        # vita-elf-create stores the import/export tables between the text
+        # and data segments. The default script only aligns the data segment,
+        # so the gap is whatever the code size leaves (0 to 64 KiB) and a
+        # build fails at random with "segment 1 overlaps". Reserve it.
+        vita_ldscript = meson.current_build_dir() / 'vita.ld'
+        run_command('sh', '-c', 'arm-vita-eabi-ld --verbose | sed -e "1,/^====/d" -e "/^====/,\\$d" -e "s/^  \\. = DATA_SEGMENT_ALIGN/  . = . + 0x4000;\\n&/" > "$0" && grep -q 0x4000 "$0"',
+                    vita_ldscript, check: true)
+        global_link_args += '-Wl,-T,' + vita_ldscript
+        # src/vita/vita-mem.cpp sizes the newlib heap to the free memory
+        global_link_args += '-Wl,--wrap=_init_vita_heap'
     endif
     # GLES2 on the Vita is provided at runtime by the PVR_PSP2 (Piglet)
     # driver through the pib wrapper. SDL2 must be built with

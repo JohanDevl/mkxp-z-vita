@@ -186,7 +186,7 @@ main_source = files(
 if host_system == 'vita'
     # cpp-httplib needs ifaddrs.h/BSD sockets that newlib lacks; the
     # stub keeps the HTTPLite module present but raises on use.
-    main_source += files('vita/net-stub.cpp', 'vita/vita-paths.cpp')
+    main_source += files('vita/net-stub.cpp', 'vita/vita-paths.cpp', 'vita/vita-mem.cpp')
     global_include_dirs += include_directories('vita')
     # newlib hides POSIX declarations (strdup, strerror_r, ...) under
     # -std=c++NN; the sources expect them.

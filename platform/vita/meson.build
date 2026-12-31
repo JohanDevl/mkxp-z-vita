@@ -25,13 +25,15 @@ eboot = custom_target('eboot',
     command: [vita_make_fself, '-c', '@INPUT@', '@OUTPUT@'],
     build_by_default: true)
 
-# NOTE: no ATTRIBUTE2=12 (extended memory) for now - the PVR driver
-# needs CDRAM for its parameter buffers and extended-memory mode is
-# suspected to conflict; revisit with the PRD Q1 measurements.
+# ATTRIBUTE2=12 asks for the extended main memory budget (365 instead of
+# 256 MiB). It leaves the 112 MiB of video memory alone, so it does not
+# compete with the GPU driver. src/vita/vita-mem.cpp takes whatever the
+# console really grants.
 sfo = custom_target('param_sfo',
     output: 'param.sfo',
     command: [vita_mksfoex,
               '-s', 'TITLE_ID=' + vita_title_id,
+              '-d', 'ATTRIBUTE2=12',
               vita_app_name, '@OUTPUT@'],
     build_by_default: true)
 
