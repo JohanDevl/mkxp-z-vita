@@ -23,6 +23,12 @@ void vitaSyncInstall();
  * keeps its objects. */
 void vitaSyncInstallGles();
 
+/* Call for every texture that gets an image. With rows forced (the layout in
+ * vita-probe.cpp) the driver rounds those of a power of two texture up to 8
+ * pixels, but takes memory for its width only, and the GPU then writes over
+ * the driver's heap. These get the memory they need. */
+void vitaSyncTexture(int width, int height);
+
 /* Logs how many objects there are. */
 void vitaSyncLog(const char *when);
 

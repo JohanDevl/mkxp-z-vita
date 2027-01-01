@@ -52,6 +52,7 @@ void vitaTextureImage(int width, int height) {
     t.width = width;
     t.height = height;
     forget(bound);
+    vitaSyncTexture(width, height);
 }
 
 void vitaTextureDeleted(unsigned int tex) {

@@ -15,6 +15,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <unordered_map>
+
 extern void vitaBootLog(const char *msg);
 
 static const unsigned int NID_ALLOC = 0x94286660;     /* PVRSRVAllocSyncInfo */
@@ -22,6 +24,7 @@ static const unsigned int NID_FREE = 0xB26DF3D2;      /* PVRSRVFreeSyncInfo */
 static const unsigned int NID_ADD_TARGET = 0x0162A405; /* SGXAddRenderTarget */
 static const unsigned int NID_QUEUE = 0x1B013EF8;      /* SGXQueueTransfer */
 static const unsigned int NID_WAIT = 0x7E965369;       /* SGXWaitTransfer */
+static const unsigned int NID_MEMALIGN = 0x3C847D57;   /* sceClibMspaceMemalign */
 
 /* The objects of render targets. They are kept when a target is gone, as
  * textures could take them when the hooks of libGLESv2 are missing. */
@@ -29,10 +32,10 @@ static const int RESERVE = 18;
 static struct { void *sync; bool used; } pool[40];
 static int poolSize = 0;
 
-static tai_hook_ref_t addTargetRef, allocEglRef, freeEglRef, allocGlesRef, freeGlesRef, queueRef, waitRef;
+static tai_hook_ref_t addTargetRef, allocEglRef, freeEglRef, allocGlesRef, freeGlesRef, queueRef, waitRef, memalignRef;
 static bool targetAdded = false; /* the next object is for a render target */
 static bool glesHooked = false;
-static int spared = 0, refused = 0;
+static int spared = 0, refused = 0, padded = 0;
 static uintptr_t glesStart = 0, glesEnd = 0;
 
 /* TAI_CONTINUE, which is for C only */
@@ -47,8 +50,8 @@ void vitaSyncLog(const char *when) {
     for (int i = 0; i < poolSize; ++i)
         used += pool[i].used;
     char buf[160];
-    snprintf(buf, sizeof(buf), "sync: %s: %d for render targets (%d in use), %d not made, %d refused", when, poolSize,
-             used, spared, refused);
+    snprintf(buf, sizeof(buf), "sync: %s: %d for render targets (%d in use), %d not made, %d refused, %d narrow textures", when,
+             poolSize, used, spared, refused, padded);
     vitaBootLog(buf);
 }
 
@@ -155,6 +158,26 @@ static int queueTransfer(void *dev, void *context, void *transfer) {
     return code;
 }
 
+/* Sizes in bytes the driver asks for narrow textures, and those it needs */
+static std::unordered_map<unsigned int, unsigned int> narrow;
+
+void vitaSyncTexture(int width, int height) {
+    if (width >= 8 || width <= 0 || height <= 0 || (width & (width - 1)) || (height & (height - 1)))
+        return;
+    unsigned int &need = narrow[width * height * 4];
+    if (need < 8u * height * 4)
+        need = 8u * height * 4;
+}
+
+static void *memalignGles(void *space, unsigned int align, unsigned int size) {
+    const auto it = narrow.find(size);
+    if (it != narrow.end()) {
+        ++padded;
+        size = it->second;
+    }
+    return original<void *>(memalignRef, space, align, size);
+}
+
 /* Where a loaded module calls an imported function, for when taiHEN does not
  * find it by name */
 struct Module {
@@ -245,6 +268,7 @@ void vitaSyncInstallGles() {
     }
     glesHooked = hookGles(freeGlesRef, gles, NID_FREE, (const void *)freeGles) &&
                  hookGles(allocGlesRef, gles, NID_ALLOC, (const void *)allocGles);
+    hookGles(memalignRef, gles, NID_MEMALIGN, (const void *)memalignGles);
     if (hookGles(waitRef, gles, NID_WAIT, (const void *)waitTransfer))
         hookGles(queueRef, gles, NID_QUEUE, (const void *)queueTransfer);
 }

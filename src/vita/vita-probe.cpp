@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "vita-progress.h"
+#include "vita-sync.h"
 #include "vita-targets.h"
 
 #define ROOT "ux0:data/RPGPlayer/"
@@ -30,14 +31,14 @@
 
 extern void vitaBootLog(const char *msg);
 
-VitaGpuHints vitaGpuHints = {4 * 1024, 50, 16 * 1024, 0x10, 1};
+VitaGpuHints vitaGpuHints = {4 * 1024, 50, 16 * 1024, 0x11, 1};
 
 /* OverloadTexLayout: the low 4 bits are for power of two sizes, the next 4 for
  * the others; 0 is the driver's choice, 1 plain rows */
-/* Never 1 for the power of two sizes: the driver then rounds the rows up to 8
- * pixels, but not the memory it takes. Anything narrower, like the 1x32 border
- * of a window, is written over its heap. */
-static const struct { unsigned int layout; int gpuUpload; } STEPS[] = {{0x10, 1}, {0x10, 0}};
+/* Always 1 for the power of two sizes: with the driver's own layout the GPU
+ * hangs when it draws into a texture of 2x128, and gets one of 1x32 wrong.
+ * vitaSyncTexture makes up for what the driver gets wrong with rows. */
+static const struct { unsigned int layout; int gpuUpload; } STEPS[] = {{0x11, 1}, {0x11, 0}};
 static const int STEP_COUNT = sizeof(STEPS) / sizeof(STEPS[0]);
 static const int COUNT = 8;
 
@@ -71,7 +72,7 @@ static bool readChoice() {
     VitaGpuHints h;
     int method;
     const bool ok = fscanf(f, "%u %u %u %x %d %d", &h.driver, &h.pdsFragment, &h.parameters, &h.layout, &method, &h.gpuUpload) == 6 &&
-                    (h.layout & 15) != 1; /* see STEPS */
+                    (h.layout & 15) == 1; /* see STEPS */
     fclose(f);
     if (ok) {
         vitaGpuHints = h;
@@ -373,14 +374,55 @@ static GLuint makeFramebuffer(GLuint t) {
     return fbo;
 }
 
+static const int SMALL[][2] = {{1, 1}, {1, 32}, {32, 1}, {2, 2}, {4, 4}, {4, 32}, {4, 64}, {2, 128}, {16, 16}, {7, 5},
+                               {100, 20}, {128, 64}, {300, 40}};
+static const int SMALL_COUNT = sizeof(SMALL) / sizeof(SMALL[0]);
+
+/* Draws into each of the sizes above. The size is logged first, as the GPU
+ * hangs for good when it does not like one. */
+static void drawInto(bool &correct) {
+    for (int i = 0; i < SMALL_COUNT; ++i) {
+        const int w = SMALL[i][0], h = SMALL[i][1];
+        char buf[96];
+        snprintf(buf, sizeof(buf), "probe: drawing into %dx%d", w, h);
+        vitaBootLog(buf);
+        while (glGetError() != GL_NO_ERROR) {}
+        int wrong = 0;
+        bool refused = false;
+        for (int n = 0; n < 8 && !refused; ++n) {
+            const GLuint t = makeTexture(w, h, 0);
+            const GLuint fbo = makeFramebuffer(t);
+            refused = !useFramebuffer(fbo);
+            if (!refused) {
+                /* All of it, then the last row */
+                box(0, 0, w, h, n);
+                box(0, h - 1, w, 1, n + 1);
+                glDisable(GL_SCISSOR_TEST);
+                wrong += h > 1 && !same(0, 0, n);
+                wrong += h > 2 && !same(w - 1, h - 2, n);
+                wrong += !same(w - 1, h - 1, n + 1);
+            }
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glDeleteFramebuffers(1, &fbo);
+            vitaFramebufferDeleted(fbo);
+            glDeleteTextures(1, &t);
+            vitaTextureDeleted(t);
+        }
+        const unsigned int error = glGetError();
+        if (wrong || error || refused) {
+            snprintf(buf, sizeof(buf), "probe: %dx%d: %d pixels wrong, error %04x%s", w, h, wrong, error, refused ? ", REFUSED" : "");
+            vitaBootLog(buf);
+            correct = false;
+        }
+    }
+}
+
 /* Makes, draws, draws into and deletes small textures the way a game does, in
  * between others that stay. Memory written where it should not be shows as a
  * wrong colour in those, or stops the program in the driver's heap. */
 static void churn(bool &correct) {
     while (glGetError() != GL_NO_ERROR) {}
-    static const int SIZES[][2] = {{1, 1}, {1, 32}, {32, 1}, {2, 2}, {4, 4}, {4, 64}, {2, 128}, {16, 16}, {7, 5},
-                                   {100, 20}, {128, 64}, {300, 40}};
-    static const int SIZE_COUNT = sizeof(SIZES) / sizeof(SIZES[0]), KEPT = 24, TIMES = 1200;
+    static const int KEPT = 26, TIMES = 1200;
     const GLuint program = useProgram();
     std::vector<unsigned char> pixels(300 * 40 * 4);
     const auto fill = [&](int i) {
@@ -404,7 +446,7 @@ static void churn(bool &correct) {
     GLuint kept[KEPT];
     for (int i = 0; i < KEPT; ++i) {
         fill(i);
-        kept[i] = makeTexture(SIZES[i % SIZE_COUNT][0], SIZES[i % SIZE_COUNT][1], pixels.data());
+        kept[i] = makeTexture(SMALL[i % SMALL_COUNT][0], SMALL[i % SMALL_COUNT][1], pixels.data());
         draw(kept[i]);
     }
 
@@ -413,7 +455,7 @@ static void churn(bool &correct) {
     const Uint64 start = SDL_GetPerformanceCounter();
     for (int n = 0; n < TIMES && !refused; ++n) {
         random = random * 1103515245 + 12345;
-        const int *size = SIZES[(random >> 16) % SIZE_COUNT];
+        const int *size = SMALL[(random >> 16) % SMALL_COUNT];
         fill(n);
         const GLuint t = makeTexture(size[0], size[1], pixels.data());
         if (n % 3 == 0) {
@@ -480,7 +522,10 @@ void vitaProbeRun() {
     measureUploads(4, 4, uploadsCorrect);
     uploads += measureUploads(256, 256, uploadsCorrect);
     uploads += measureUploads(512, 384, uploadsCorrect);
+    drawInto(uploadsCorrect);
+    vitaBootLog("probe: many small textures");
     churn(uploadsCorrect);
+    vitaSyncLog("after them");
 
     /* A letter, a line of text, a dialogue, a full screen */
     static const int SIZES[][2] = {{32, 32}, {128, 64}, {480, 96}, {512, 384}};
