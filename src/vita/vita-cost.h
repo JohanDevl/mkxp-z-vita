@@ -19,7 +19,7 @@
  * is also part of decoding it. */
 class VitaCost {
 public:
-    enum Kind { STAT, OPEN, READ, DECODE, UPLOAD, TARGET, GC, DRAW, SWAP, KINDS };
+    enum Kind { STAT, OPEN, READ, DECODE, UPLOAD, TARGET, TEXT, BLT, GC, DRAW, SWAP, KINDS };
 
     explicit VitaCost(Kind kind);
     ~VitaCost();

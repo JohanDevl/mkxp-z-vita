@@ -97,6 +97,7 @@ namespace TEX
 		gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, format, GL_UNSIGNED_BYTE, data);
 #ifdef __vita__
 		vitaTextureImage(width, height);
+		vitaUploaded(width * height * 4);
 #endif
 	}
 
@@ -106,6 +107,9 @@ namespace TEX
 		VitaCost cost(VitaCost::UPLOAD);
 #endif
 		gl.TexSubImage2D(GL_TEXTURE_2D, 0, x, y, width, height, format, GL_UNSIGNED_BYTE, data);
+#ifdef __vita__
+		vitaUploaded(width * height * 4);
+#endif
 	}
 
 	static inline void allocEmpty(GLsizei width, GLsizei height)

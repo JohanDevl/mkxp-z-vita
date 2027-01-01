@@ -254,6 +254,11 @@ static const char *findExt(const char *filename) {
 }
 
 static void initReadOps(PHYSFS_File *handle, SDL_RWops &ops, bool freeOnClose) {
+#ifdef __vita__
+  /* Some decoders read byte by byte, and each is a call to the system: 10
+   * seconds for 46 KiB of music. */
+  PHYSFS_setBuffer(handle, 64 * 1024);
+#endif
   ops.size = SDL_RWopsSize;
   ops.seek = SDL_RWopsSeek;
   ops.read = SDL_RWopsRead;

@@ -13,6 +13,7 @@
 
 #include <GLES2/gl2.h>
 #include <SDL_timer.h>
+#include <psp2/kernel/threadmgr.h>
 
 #include <stddef.h>
 #include <stdio.h>
@@ -21,7 +22,7 @@
 #include <vector>
 
 /* Goes down when the driver refuses one before that. */
-static size_t maxLive = 16;
+static size_t maxLive = 20;
 
 VitaReleaseMethod vitaReleaseMethod = VITA_RELEASE_UPLOAD;
 
@@ -83,6 +84,24 @@ void vitaFramebufferDeleted(unsigned int fbo) {
     attached.erase(it);
 }
 
+/* The driver copies what is uploaded, and a thread of its own frees the copies
+ * (the delay is in vita-gl.cpp). Many big pictures at once would fill the
+ * memory before that, and the driver crashes when it gets none. */
+void vitaUploaded(unsigned int bytes) {
+    static unsigned int waiting = 0;
+    static Uint32 last = 0;
+    const Uint32 now = SDL_GetTicks();
+    if (now - last > 50)
+        waiting = 0;
+    last = now;
+    waiting += bytes;
+    if (waiting > 8 * 1024 * 1024) {
+        glFlush();
+        sceKernelDelayThread(20 * 1000);
+        waiting = 0;
+    }
+}
+
 static void release(GLuint tex, const Texture &t) {
     VitaCost cost(VitaCost::TARGET);
     static std::vector<unsigned char> pixels;
@@ -107,6 +126,7 @@ static void release(GLuint tex, const Texture &t) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, t.width, t.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    vitaUploaded((size_t)t.width * t.height * 4);
     if (vitaReleaseMethod == VITA_RELEASE_RECREATE) {
         glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
@@ -117,14 +137,25 @@ static void release(GLuint tex, const Texture &t) {
         std::vector<unsigned char>().swap(pixels);
 }
 
-/* Takes its target away from the texture used the longest time ago. */
-static void releaseOldest() {
-    const GLuint oldest = live.front();
-    live.erase(live.begin());
-    const auto t = textures.find(oldest);
+/* Takes its target away from a texture that was not used for some time. The
+ * contents have to be read and uploaded again, which takes 8 ms for a letter
+ * and 160 for a sheet of 256x4096, so of the older half it is the smallest. */
+static void releaseOne() {
+    size_t choice = 0, least = (size_t)-1;
+    for (size_t i = 0; i < (live.size() + 1) / 2; ++i) {
+        const auto t = textures.find(live[i]);
+        const size_t area = t == textures.end() ? 0 : (size_t)t->second.width * t->second.height;
+        if (area < least) {
+            least = area;
+            choice = i;
+        }
+    }
+    const GLuint tex = live[choice];
+    live.erase(live.begin() + choice);
+    const auto t = textures.find(tex);
     if (t == textures.end() || !t->second.fbo)
         return;
-    release(oldest, t->second);
+    release(tex, t->second);
     glBindTexture(GL_TEXTURE_2D, bound);
     ++released;
 }
@@ -148,7 +179,7 @@ static bool makeTarget(GLuint fbo, GLuint tex) {
         const bool more = !live.empty();
         if (more) {
             maxLive = live.size();
-            releaseOldest();
+            releaseOne();
             glFinish();
         }
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -173,7 +204,7 @@ void vitaFramebufferUsed(unsigned int fbo) {
     forget(tex);
     if (live.size() == before) {
         while (live.size() >= maxLive)
-            releaseOldest();
+            releaseOne();
         if (!makeTarget(fbo, tex))
             return;
     }

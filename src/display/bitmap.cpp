@@ -1847,6 +1847,9 @@ void Bitmap::stretchBlt(IntRect destRect,
                         int opacity, bool smooth,
                         enum BitmapBltMode mode)
 {
+#ifdef __vita__
+    VitaCost cost(VitaCost::BLT);
+#endif
     guardDisposed();
 
     if (source.isDisposed())
@@ -3273,6 +3276,10 @@ void Bitmap::drawText(const IntRect &rect, const char *str, int align)
     
     if (str[0] == ' ' && str[1] == '\0')
         return;
+    
+#ifdef __vita__
+    VitaCost cost(VitaCost::TEXT);
+#endif
     
     TTF_Font *sdlFont = p->font->getSdlFont(0);
     const Color &fontColor = p->font->getColor();

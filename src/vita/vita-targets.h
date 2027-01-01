@@ -41,6 +41,9 @@ void vitaFramebufferUsed(unsigned int fbo);
 unsigned int vitaTargetsReleased();
 unsigned int vitaTargetsLive();
 
+/* Call after uploading this much to textures. Waits when it was a lot. */
+void vitaUploaded(unsigned int bytes);
+
 /* How many textures may have one at once, at most */
 void vitaTargetsLimit(unsigned int count);
 

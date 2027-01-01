@@ -27,6 +27,10 @@ extern "C" unsigned int __wrap_PVRSRVCreateVirtualAppHint(PVRSRV_PSP2_APPHINT *h
     hint->ui32OverloadTexLayout = vitaGpuHints.layout;
     /* The one thing that needs the sync object of a texture (vita-sync.h) */
     hint->bDisableAsyncTextureOp = 1;
+    /* How long the copies of uploaded textures stay, in microseconds: one
+     * second by default, long enough to use up the memory. Uploads are
+     * waited for, so they are not needed for long. */
+    hint->ui32SwTexOpCleanupDelay = 8000;
     hint->bDisableHWTQTextureUpload = !vitaGpuHints.gpuUpload;
     snprintf(buf, sizeof(buf), "gpu: driver %u KiB, fragment %u KiB, parameters %u KiB, layout %02x, release method %d, uploads by the %s",
              vitaGpuHints.driver, vitaGpuHints.pdsFragment, vitaGpuHints.parameters, vitaGpuHints.layout, (int)vitaReleaseMethod,

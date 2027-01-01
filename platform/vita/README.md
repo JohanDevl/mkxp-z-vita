@@ -128,8 +128,11 @@ shows how much work there is, not how long it takes on the console:
 - Looking up a missing file means reading its folder. `src/vita/vita-io.cpp` answers
   for `Graphics` and `Audio` from the list of files made at the start.
 - Pictures that were released unchanged are taken back from the texture pool instead
-  of being decoded again, and `GC.start` only does a full collection every 5 minutes
-  or when memory is short.
+  of being decoded again, and `GC.start` only does a full collection when memory
+  is short, or after half an hour.
+- Files are read 64 KiB at a time: some decoders ask for single bytes.
+- The driver's copies of uploaded textures are freed after 8 ms instead of a second
+  (`src/vita/vita-gl.cpp`); a scene with many big pictures ran out of memory.
 
 ## Licensing
 

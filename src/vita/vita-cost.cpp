@@ -16,7 +16,7 @@
 
 extern void vitaBootLog(const char *msg);
 
-static const char *const NAMES[VitaCost::KINDS] = {"look up", "open", "read", "decode", "upload", "targets", "GC", "draw", "swap"};
+static const char *const NAMES[VitaCost::KINDS] = {"look up", "open", "read", "decode", "upload", "targets", "text", "blt", "GC", "draw", "swap"};
 
 struct Sum {
     unsigned int times;
@@ -59,7 +59,7 @@ void VitaCost::start() { scripts = sceKernelGetThreadId(); }
 
 void VitaCost::frame(float ms) {
     if (ms > 250 && lines < 400) {
-        char buf[400];
+        char buf[480];
         int n = snprintf(buf, sizeof(buf), "slow: %.0f ms:", ms);
         for (int i = 0; i < KINDS; ++i)
             if (now[i].times && n < (int)sizeof(buf) - 60) {

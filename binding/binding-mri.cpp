@@ -252,7 +252,7 @@ static void mriBindingInit() {
     rb_eval_string("module GC; class << self; alias __start start; "
                    "def start(**options); now = Process.clock_gettime(Process::CLOCK_MONOTONIC); "
                    "if options[:full_mark] != false; "
-                   "if @__full && now - @__full < 300 && !System.memory_tight?; options[:full_mark] = false; "
+                   "@__full ||= now; if now - @__full < 1800 && !System.memory_tight?; options[:full_mark] = false; "
                    "else; @__full = now; end; end; __start(**options); end; end; end");
 #endif
     _rb_define_module_function(mod, "delta", mkxpDelta);
