@@ -13,6 +13,7 @@
 struct VitaGpuHints {
     unsigned int driver, pdsFragment, parameters; /* KiB */
     unsigned int layout;                          /* OverloadTexLayout */
+    int gpuUpload;                                /* or by the CPU */
 };
 extern VitaGpuHints vitaGpuHints;
 

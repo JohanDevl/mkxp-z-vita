@@ -296,10 +296,10 @@ index 74b3ef1..0b1bdeb 100644
  
 diff --git a/vita3k/modules/PvrGles/PvrGles.cpp b/vita3k/modules/PvrGles/PvrGles.cpp
 new file mode 100644
-index 0000000..7409e41
+index 0000000..7827334
 --- /dev/null
 +++ b/vita3k/modules/PvrGles/PvrGles.cpp
-@@ -0,0 +1,1717 @@
+@@ -0,0 +1,1744 @@
 +// GLES2/EGL HLE for the PVR_PSP2 driver modules, backed by the host's EGL + GLES2.
 +//
 +// Lets Vita3K run homebrew built against PVR_PSP2 (SDL2 VIDEO_VITA_PVR) without the driver
@@ -493,6 +493,11 @@ index 0000000..7409e41
 +// every combination of driver hints. Textures keep theirs until they get a new image, are deleted
 +// or are copied into.
 +size_t max_rt = 7;
++// It also gives a process a fixed number of sync objects. The driver makes one for each texture
++// and each buffer with data, whether it needs it or not, and three for a render target.
++size_t max_sync = 0; // 0: no limit
++std::set<GLuint> buffers;
++std::map<GLenum, GLuint> bound_buffer;
 +bool driver_crash = false;
 +size_t tex_bytes = 0, tex_bytes_peak = 0;
 +size_t fbo_peak = 0;
@@ -770,6 +775,13 @@ index 0000000..7409e41
 +        drop_host(emuenv, thread_id, it->second);
 +    if (it == textures.end() || it->second.rt || it->second.failed)
 +        return;
++    const size_t syncs = textures.size() + buffers.size() + 3 * rt_count;
++    if (max_sync && syncs + 3 > max_sync) {
++        it->second.failed = true;
++        pending_error = GL_OUT_OF_MEMORY;
++        LOG_ERROR("GLES HLE: no sync object left for a {}x{} texture ({} textures, {} buffers, {} targets)", it->second.w, it->second.h, textures.size(), buffers.size(), rt_count);
++        return;
++    }
 +    if (rt_count >= max_rt) {
 +        it->second.failed = true;
 +        pending_error = GL_OUT_OF_MEMORY;
@@ -837,8 +849,8 @@ index 0000000..7409e41
 +        max_w = std::max(max_w, t.w);
 +        max_h = std::max(max_h, t.h);
 +    }
-+    return fmt::format("{{\"frames\":{},\"draws_per_frame\":{},\"draws\":{},\"uploads\":{},\"textures\":{},\"tex_mib\":{:.1f},\"tex_mib_peak\":{:.1f},\"max_w\":{},\"max_h\":{},\"fbos\":{},\"fbos_peak\":{},\"rts\":{},\"rt_mib\":{:.1f},\"rt_mib_peak\":{:.1f},\"oom\":{},\"driver_crash\":{},\"gl_errors\":{}}}",
-+        frames.load(), draws_per_frame, draws.load(), uploads.load(), textures.size(), tex_bytes / 1048576.0, tex_bytes_peak / 1048576.0, max_w, max_h, fbos.size(), fbo_peak, rt_count, rt_bytes / 1048576.0, rt_bytes_peak / 1048576.0, out_of_memory, driver_crash, gl_errors.load());
++    return fmt::format("{{\"frames\":{},\"draws_per_frame\":{},\"draws\":{},\"uploads\":{},\"textures\":{},\"tex_mib\":{:.1f},\"tex_mib_peak\":{:.1f},\"max_w\":{},\"max_h\":{},\"buffers\":{},\"fbos\":{},\"fbos_peak\":{},\"rts\":{},\"rt_mib\":{:.1f},\"rt_mib_peak\":{:.1f},\"oom\":{},\"driver_crash\":{},\"gl_errors\":{}}}",
++        frames.load(), draws_per_frame, draws.load(), uploads.load(), textures.size(), tex_bytes / 1048576.0, tex_bytes_peak / 1048576.0, max_w, max_h, buffers.size(), fbos.size(), fbo_peak, rt_count, rt_bytes / 1048576.0, rt_bytes_peak / 1048576.0, out_of_memory, driver_crash, gl_errors.load());
 +}
 +
 +std::string command(const std::string &line) {
@@ -990,6 +1002,7 @@ index 0000000..7409e41
 +
 +EXPORT(void, glBindBuffer, GLenum t, GLuint b) {
 +    gl.BindBuffer(t, b);
++    bound_buffer[t] = b;
 +    check(export_name);
 +}
 +
@@ -1031,6 +1044,13 @@ index 0000000..7409e41
 +
 +EXPORT(void, glBufferData, GLenum t, GLint size, const void *data, GLenum usage) {
 +    gl.BufferData(t, size, data, usage);
++    {
++        const std::lock_guard<std::mutex> lock(stat_mutex);
++        if (size > 0)
++            buffers.insert(bound_buffer[t]);
++        else
++            buffers.erase(bound_buffer[t]);
++    }
 +    check(export_name);
 +}
 +
@@ -1111,6 +1131,11 @@ index 0000000..7409e41
 +
 +EXPORT(void, glDeleteBuffers, GLint n, const GLuint *b) {
 +    gl.DeleteBuffers(n, b);
++    {
++        const std::lock_guard<std::mutex> lock(stat_mutex);
++        for (int i = 0; i < n; i++)
++            buffers.erase(b[i]);
++    }
 +    check(export_name);
 +}
 +
@@ -2015,8 +2040,37 @@ index 0000000..7409e41
 +EXPORT(uint32_t, PVRSRVCreateVirtualAppHint, const void *hint) {
 +    if (const char *n = std::getenv("GLES_HLE_MAX_RT"))
 +        max_rt = std::atoi(n);
++    if (const char *n = std::getenv("GLES_HLE_MAX_SYNC"))
++        max_sync = std::atoi(n);
 +    return 1;
 +}
+diff --git a/vita3k/modules/SceLibKernel/SceLibKernel.cpp b/vita3k/modules/SceLibKernel/SceLibKernel.cpp
+index 28f5c7a..cee5a03 100644
+--- a/vita3k/modules/SceLibKernel/SceLibKernel.cpp
++++ b/vita3k/modules/SceLibKernel/SceLibKernel.cpp
+@@ -1370,6 +1370,22 @@ EXPORT(SceUID, sceKernelCreateSema, Ptr<const char> name, SceUInt attr, int init
+     options.get(emuenv.mem)->maxVal = maxVal;
+     options.get(emuenv.mem)->option = option;
+     int res = CALL_EXPORT(_sceKernelCreateSema, name, attr, initVal, options);
++    // Who fills the kernel with semaphores: return addresses on the stack
++    static const bool trace = std::getenv("GLES_HLE_TRACE_SEMA") != nullptr;
++    if (trace) {
++        std::string words;
++        const uint32_t sp = thread->cpu->get_sp();
++        for (uint32_t i = 0, found = 0; i < 400 && found < 24; i++) {
++            if (!is_valid_addr(emuenv.mem, sp + i * 4))
++                break;
++            const uint32_t word = *Ptr<uint32_t>(sp + i * 4).get(emuenv.mem);
++            if (word >= 0x81000000 && word < 0x82000000 && (word & 1)) {
++                words += fmt::format(" {:08x}", word - 1);
++                found++;
++            }
++        }
++        LOG_INFO("SEMA{}", words);
++    }
+     thread->cpu->stack_free(sizeof(SceKernelCreateSema_opt));
+     return res;
+ }
 diff --git a/vita3k/nids/include/nids/nids.inc b/vita3k/nids/include/nids/nids.inc
 index 6d2385a..d560cee 100644
 --- a/vita3k/nids/include/nids/nids.inc

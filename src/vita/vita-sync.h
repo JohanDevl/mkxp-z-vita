@@ -1,0 +1,25 @@
+/*
+** vita-sync.h
+**
+** This file is part of mkxp-z (PS Vita port). GPLv2+.
+**
+** The console gives a program only a few dozen sync objects for the GPU. The
+** driver makes one for each texture and each buffer with data, and three for a
+** render target, so a few sprites are enough to use them up. Then no render
+** target can be made, which the driver reports as out of memory.
+**
+** Only the one of a render target matters (the rest of the driver copes with
+** textures that have none, if its uploads in the background are off). These
+** hooks give out nothing else.
+*/
+
+#ifndef VITA_SYNC_H
+#define VITA_SYNC_H
+
+/* After the driver's modules are loaded, before the GL context is made */
+void vitaSyncInstall();
+
+/* Logs how many objects there are. */
+void vitaSyncLog(const char *when);
+
+#endif // VITA_SYNC_H

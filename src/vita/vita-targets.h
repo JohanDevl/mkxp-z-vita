@@ -39,6 +39,11 @@ void vitaFramebufferUsed(unsigned int fbo);
 /* How many targets were taken away since the start, and the time it took to
  * read the textures */
 unsigned int vitaTargetsReleased();
+unsigned int vitaTargetsLive();
+
+/* How many textures may have one at once, at most */
+void vitaTargetsLimit(unsigned int count);
+
 float vitaTargetsReadMs();
 
 #endif /* __vita__ */

@@ -8,7 +8,7 @@
 
 #include "vita-targets.h"
 #include "vita-mem.h"
-#include "vita-trace.h"
+#include "vita-sync.h"
 
 #include <GLES2/gl2.h>
 #include <SDL_timer.h>
@@ -19,9 +19,8 @@
 #include <unordered_map>
 #include <vector>
 
-/* 8, less the screen and one to spare. Goes down when the driver refuses one
- * before that. */
-static size_t maxLive = 6;
+/* Goes down when the driver refuses one before that. */
+static size_t maxLive = 16;
 
 VitaReleaseMethod vitaReleaseMethod = VITA_RELEASE_UPLOAD;
 
@@ -138,7 +137,7 @@ static bool makeTarget(GLuint fbo, GLuint tex) {
                  (unsigned)live.size(), (unsigned)maxLive, released, (unsigned)textures.size(), (unsigned)error);
         vitaBootLog(buf);
         vitaLogMemory("targets: refused");
-        vitaTraceCounts("targets: refused");
+        vitaSyncLog("targets: refused");
 
         /* The driver crashes when a refused framebuffer is bound again. */
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -178,6 +177,8 @@ void vitaFramebufferUsed(unsigned int fbo) {
     live.push_back(tex);
 }
 
+void vitaTargetsLimit(unsigned int count) { maxLive = count; }
+unsigned int vitaTargetsLive() { return live.size(); }
 unsigned int vitaTargetsReleased() { return released; }
 float vitaTargetsReadMs() { return readMs; }
 

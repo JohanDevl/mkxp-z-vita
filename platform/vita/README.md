@@ -99,12 +99,22 @@ driver, the thread stacks and the fiber stacks need, and logs it.
 
 ## Render targets
 
-The console gives a program 8 render targets, the screen's included, and the driver
-keeps one for every texture that was ever drawn to. `src/vita/vita-targets.cpp`
-takes the oldest one away from its texture, without losing the contents (they are
-read and uploaded again), whenever a ninth would be needed. How to do that fastest depends on the driver, so the first
+The console gives a program a few dozen GPU sync objects. The driver makes one for
+every texture and every vertex buffer, and three for a render target, so a few
+sprites use them up and no render target can be made any more; the driver calls
+that "out of memory". `src/vita/vita-sync.cpp` hooks the driver's modules with
+taiHEN, so that only render targets get one.
+
+The driver also keeps a render target for every texture that was ever drawn to.
+`src/vita/vita-targets.cpp` keeps 16 at most (fewer if the console refuses one) and
+takes the oldest one away from its texture, without losing the contents: they are
+read and uploaded again. How to do that fastest depends on the driver, so the first
 start tries several ways, restarts a few times and keeps the best in
 `config/gpu.txt`. Delete that file to measure again; `probe.log` has the results.
+
+The emulator has neither limit by itself: `GLES_HLE_MAX_RT` sets how many render
+targets textures can have (7 by default), `GLES_HLE_MAX_SYNC` how many sync objects
+the driver can make without the hooks (38 behaves like the console).
 
 ## Licensing
 

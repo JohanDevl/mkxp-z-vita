@@ -20,13 +20,17 @@ extern void vitaBootLog(const char *msg);
 /* SDL fills the hints in and hands them over just before it starts EGL. */
 extern "C" unsigned int __real_PVRSRVCreateVirtualAppHint(PVRSRV_PSP2_APPHINT *hint);
 extern "C" unsigned int __wrap_PVRSRVCreateVirtualAppHint(PVRSRV_PSP2_APPHINT *hint) {
-    char buf[128];
+    char buf[160];
     hint->ui32DriverMemorySize = vitaGpuHints.driver * 1024;
     hint->ui32PDSFragBufferSize = vitaGpuHints.pdsFragment * 1024;
     hint->ui32ParamBufferSize = vitaGpuHints.parameters * 1024;
     hint->ui32OverloadTexLayout = vitaGpuHints.layout;
-    snprintf(buf, sizeof(buf), "gpu: driver %u KiB, fragment %u KiB, parameters %u KiB, layout %02x, release method %d",
-             vitaGpuHints.driver, vitaGpuHints.pdsFragment, vitaGpuHints.parameters, vitaGpuHints.layout, (int)vitaReleaseMethod);
+    /* The one thing that needs the sync object of a texture (vita-sync.h) */
+    hint->bDisableAsyncTextureOp = 1;
+    hint->bDisableHWTQTextureUpload = !vitaGpuHints.gpuUpload;
+    snprintf(buf, sizeof(buf), "gpu: driver %u KiB, fragment %u KiB, parameters %u KiB, layout %02x, release method %d, uploads by the %s",
+             vitaGpuHints.driver, vitaGpuHints.pdsFragment, vitaGpuHints.parameters, vitaGpuHints.layout, (int)vitaReleaseMethod,
+             vitaGpuHints.gpuUpload ? "GPU" : "CPU");
     vitaBootLog(buf);
     return __real_PVRSRVCreateVirtualAppHint(hint);
 }
