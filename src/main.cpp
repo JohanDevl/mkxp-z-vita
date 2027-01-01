@@ -61,6 +61,7 @@
 #include <taihen.h>
 #include <stdarg.h>
 #include "vita/vita-mem.h"
+#include "vita/vita-trace.h"
 
 /* Bring-up breadcrumbs: appended to ux0:data/RPGPlayer/boot.log so a
  * hardware crash can be bisected without a debugger. If the file does
@@ -244,6 +245,7 @@ int rgssThreadFun(void *userdata) {
   VITA_BOOTLOG("rgss: SharedState ok, starting scripts");
 #ifdef __vita__
   vitaLogMemory("engine ready");
+  vitaTraceCounts("engine ready");
   vitaProbeRun();
   if (!vitaHasExtendedMemory()) {
     try {
@@ -675,6 +677,7 @@ int main(int argc, char *argv[]) {
     /* Start RGSS thread */
 #ifdef __vita__
     vitaHookDriverLogs();
+    vitaTraceInstall();
 #endif
 #ifdef __vita__
     /* SDL's Vita default thread stack is far too small for MRI, and the

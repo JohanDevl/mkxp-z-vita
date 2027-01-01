@@ -8,6 +8,7 @@
 
 #include "vita-targets.h"
 #include "vita-mem.h"
+#include "vita-trace.h"
 
 #include <GLES2/gl2.h>
 #include <SDL_timer.h>
@@ -137,6 +138,7 @@ static bool makeTarget(GLuint fbo, GLuint tex) {
                  (unsigned)live.size(), (unsigned)maxLive, released, (unsigned)textures.size(), (unsigned)error);
         vitaBootLog(buf);
         vitaLogMemory("targets: refused");
+        vitaTraceCounts("targets: refused");
 
         /* The driver crashes when a refused framebuffer is bound again. */
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
