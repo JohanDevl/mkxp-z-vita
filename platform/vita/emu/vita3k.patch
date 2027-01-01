@@ -296,10 +296,10 @@ index 74b3ef1..0b1bdeb 100644
  
 diff --git a/vita3k/modules/PvrGles/PvrGles.cpp b/vita3k/modules/PvrGles/PvrGles.cpp
 new file mode 100644
-index 0000000..7827334
+index 0000000..70f2dc1
 --- /dev/null
 +++ b/vita3k/modules/PvrGles/PvrGles.cpp
-@@ -0,0 +1,1744 @@
+@@ -0,0 +1,1746 @@
 +// GLES2/EGL HLE for the PVR_PSP2 driver modules, backed by the host's EGL + GLES2.
 +//
 +// Lets Vita3K run homebrew built against PVR_PSP2 (SDL2 VIDEO_VITA_PVR) without the driver
@@ -1622,6 +1622,8 @@ index 0000000..7827334
 +    uploads++;
 +    gl.TexImage2D(target, level, ifmt, w, h, border, format, type, px);
 +    check(export_name);
++    if (w < 8 && (w & (w - 1)) == 0 && (h & (h - 1)) == 0 && std::getenv("GLES_HLE_TRACE_NARROW"))
++        LOG_INFO("NARROW {}x{}", w, h);
 +    GLint id = 0;
 +    gl.GetIntegerv(GL_TEXTURE_BINDING_2D, &id);
 +    if (id && level == 0) {

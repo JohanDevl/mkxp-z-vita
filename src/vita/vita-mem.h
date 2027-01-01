@@ -23,8 +23,8 @@ void vitaInstallMemoryHandler();
 /* Whether the budget asked for with ATTRIBUTE2 was there at the start. */
 bool vitaHasExtendedMemory();
 
-/* Cheap enough for every frame: logs each time the heap has grown by
- * another 16 MiB. */
+/* Call for every frame: logs each time the heap has grown by another 16 MiB,
+ * and the frame rate once a minute. */
 void vitaTrackMemory();
 
 #endif /* __vita__ */

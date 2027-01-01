@@ -14,6 +14,7 @@
 #include "vita-mem.h"
 #include "vita-targets.h"
 
+#include <SDL_timer.h>
 #include <malloc.h>
 #include <new>
 #include <psp2/kernel/sysmem.h>
@@ -123,7 +124,40 @@ void vitaInstallMemoryHandler() {
     setenv("RUBY_GC_HEAP_GROWTH_MAX_SLOTS", "100000", 0);
 }
 
+/* How smooth the game runs, once a minute */
+static void trackSpeed() {
+    static Uint64 last = 0, minute = 0;
+    static unsigned int frames = 0, slow = 0, released = 0;
+    static float longest = 0;
+    const Uint64 now = SDL_GetPerformanceCounter(), second = SDL_GetPerformanceFrequency();
+    if (!last) {
+        last = minute = now;
+        return;
+    }
+    const float ms = (now - last) * 1000.f / second;
+    last = now;
+    ++frames;
+    slow += ms > 50;
+    if (ms > longest)
+        longest = ms;
+    if (now - minute < 60 * second)
+        return;
+
+    char buf[160];
+    snprintf(buf, sizeof(buf), "speed: %.1f frames per second, %u took over 50 ms, longest %.0f ms, %u targets released",
+             frames * (float)second / (now - minute), slow, longest, vitaTargetsReleased() - released);
+    vitaBootLog(buf);
+    vitaLogMemory("running");
+    /* Without the time this took */
+    last = minute = SDL_GetPerformanceCounter();
+    released = vitaTargetsReleased();
+    frames = slow = 0;
+    longest = 0;
+}
+
 void vitaTrackMemory() {
+    trackSpeed();
+
     /* The heap only grows, so its end is its high-water mark, and reading
      * it costs nothing (mallinfo walks every chunk). */
     static char *base = 0;

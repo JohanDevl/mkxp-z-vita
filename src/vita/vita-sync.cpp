@@ -20,6 +20,8 @@ extern void vitaBootLog(const char *msg);
 static const unsigned int NID_ALLOC = 0x94286660;     /* PVRSRVAllocSyncInfo */
 static const unsigned int NID_FREE = 0xB26DF3D2;      /* PVRSRVFreeSyncInfo */
 static const unsigned int NID_ADD_TARGET = 0x0162A405; /* SGXAddRenderTarget */
+static const unsigned int NID_QUEUE = 0x1B013EF8;      /* SGXQueueTransfer */
+static const unsigned int NID_WAIT = 0x7E965369;       /* SGXWaitTransfer */
 
 /* The objects of render targets. They are kept when a target is gone, as
  * textures could take them when the hooks of libGLESv2 are missing. */
@@ -27,7 +29,7 @@ static const int RESERVE = 18;
 static struct { void *sync; bool used; } pool[40];
 static int poolSize = 0;
 
-static tai_hook_ref_t addTargetRef, allocEglRef, freeEglRef, allocGlesRef, freeGlesRef;
+static tai_hook_ref_t addTargetRef, allocEglRef, freeEglRef, allocGlesRef, freeGlesRef, queueRef, waitRef;
 static bool targetAdded = false; /* the next object is for a render target */
 static bool glesHooked = false;
 static int spared = 0, refused = 0;
@@ -136,6 +138,23 @@ static int freeGles(void *dev, void *sync) {
     return sync ? original<int>(freeGlesRef, dev, sync) : 0;
 }
 
+/* Uploads by the GPU. Without its sync object nothing tells when one is done,
+ * and the driver could free the memory it still writes to, where its heap
+ * then puts its own data. */
+static int waitTransfer(void *dev, void *context) { return original<int>(waitRef, dev, context); }
+
+static int queueTransfer(void *dev, void *context, void *transfer) {
+    const int code = original<int>(queueRef, dev, context, transfer);
+    if (!code) {
+        int wait = 1;
+        for (int i = 0; i < 10 && wait; ++i)
+            wait = original<int>(waitRef, dev, context);
+        if (wait)
+            logRefusal("SGXWaitTransfer", wait);
+    }
+    return code;
+}
+
 /* Where a loaded module calls an imported function, for when taiHEN does not
  * find it by name */
 struct Module {
@@ -226,6 +245,8 @@ void vitaSyncInstallGles() {
     }
     glesHooked = hookGles(freeGlesRef, gles, NID_FREE, (const void *)freeGles) &&
                  hookGles(allocGlesRef, gles, NID_ALLOC, (const void *)allocGles);
+    if (hookGles(waitRef, gles, NID_WAIT, (const void *)waitTransfer))
+        hookGles(queueRef, gles, NID_QUEUE, (const void *)queueTransfer);
 }
 
 #endif /* __vita__ */

@@ -30,11 +30,14 @@
 
 extern void vitaBootLog(const char *msg);
 
-VitaGpuHints vitaGpuHints = {4 * 1024, 50, 16 * 1024, 0x11, 1};
+VitaGpuHints vitaGpuHints = {4 * 1024, 50, 16 * 1024, 0x10, 1};
 
 /* OverloadTexLayout: the low 4 bits are for power of two sizes, the next 4 for
  * the others; 0 is the driver's choice, 1 plain rows */
-static const struct { unsigned int layout; int gpuUpload; } STEPS[] = {{0x11, 1}, {0x11, 0}};
+/* Never 1 for the power of two sizes: the driver then rounds the rows up to 8
+ * pixels, but not the memory it takes. Anything narrower, like the 1x32 border
+ * of a window, is written over its heap. */
+static const struct { unsigned int layout; int gpuUpload; } STEPS[] = {{0x10, 1}, {0x10, 0}};
 static const int STEP_COUNT = sizeof(STEPS) / sizeof(STEPS[0]);
 static const int COUNT = 8;
 
@@ -67,7 +70,8 @@ static bool readChoice() {
         return false;
     VitaGpuHints h;
     int method;
-    const bool ok = fscanf(f, "%u %u %u %x %d %d", &h.driver, &h.pdsFragment, &h.parameters, &h.layout, &method, &h.gpuUpload) == 6;
+    const bool ok = fscanf(f, "%u %u %u %x %d %d", &h.driver, &h.pdsFragment, &h.parameters, &h.layout, &method, &h.gpuUpload) == 6 &&
+                    (h.layout & 15) != 1; /* see STEPS */
     fclose(f);
     if (ok) {
         vitaGpuHints = h;
@@ -261,11 +265,8 @@ static GLuint compile(GLenum type, const char *source) {
     return shader;
 }
 
-/* Uploads a texture and draws it right away, over and over: textures have no
- * sync object, so nothing but the order of the work keeps this right. Returns
- * ms per upload and drawing. */
-static float measureUploads(int w, int h, bool &correct) {
-    while (glGetError() != GL_NO_ERROR) {}
+/* Draws a texture over everything */
+static GLuint useProgram() {
     const GLuint program = glCreateProgram();
     glAttachShader(program, compile(GL_VERTEX_SHADER,
         "attribute vec2 p; varying vec2 t; void main() { t = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }"));
@@ -282,6 +283,15 @@ static float measureUploads(int w, int h, bool &correct) {
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
     glActiveTexture(GL_TEXTURE0);
+    return program;
+}
+
+/* Uploads a texture and draws it right away, over and over: textures have no
+ * sync object, so nothing but the order of the work keeps this right. Returns
+ * ms per upload and drawing. */
+static float measureUploads(int w, int h, bool &correct) {
+    while (glGetError() != GL_NO_ERROR) {}
+    const GLuint program = useProgram();
 
     /* [0] is uploaded, [1] is drawn into */
     GLuint tex[2], fbo;
@@ -340,6 +350,123 @@ static float measureUploads(int w, int h, bool &correct) {
     return ms / TIMES;
 }
 
+static GLuint makeTexture(int w, int h, const unsigned char *pixels) {
+    GLuint t;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    vitaTextureBound(t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    vitaTextureImage(w, h);
+    return t;
+}
+
+static GLuint makeFramebuffer(GLuint t) {
+    GLuint fbo;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
+    vitaFramebufferAttached(fbo, t);
+    return fbo;
+}
+
+/* Makes, draws, draws into and deletes small textures the way a game does, in
+ * between others that stay. Memory written where it should not be shows as a
+ * wrong colour in those, or stops the program in the driver's heap. */
+static void churn(bool &correct) {
+    while (glGetError() != GL_NO_ERROR) {}
+    static const int SIZES[][2] = {{1, 1}, {1, 32}, {32, 1}, {2, 2}, {4, 4}, {4, 64}, {2, 128}, {16, 16}, {7, 5},
+                                   {100, 20}, {128, 64}, {300, 40}};
+    static const int SIZE_COUNT = sizeof(SIZES) / sizeof(SIZES[0]), KEPT = 24, TIMES = 1200;
+    const GLuint program = useProgram();
+    std::vector<unsigned char> pixels(300 * 40 * 4);
+    const auto fill = [&](int i) {
+        for (size_t at = 0; at < pixels.size(); at += 4)
+            colour(i & 7, &pixels[at]);
+    };
+
+    const GLuint screen = makeTexture(64, 64, 0);
+    const GLuint screenFbo = makeFramebuffer(screen);
+    bool refused = false;
+    const auto draw = [&](GLuint t) {
+        refused = refused || !useFramebuffer(screenFbo);
+        if (refused)
+            return;
+        glBindTexture(GL_TEXTURE_2D, t);
+        vitaTextureBound(t);
+        glViewport(0, 0, 64, 64);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    };
+
+    GLuint kept[KEPT];
+    for (int i = 0; i < KEPT; ++i) {
+        fill(i);
+        kept[i] = makeTexture(SIZES[i % SIZE_COUNT][0], SIZES[i % SIZE_COUNT][1], pixels.data());
+        draw(kept[i]);
+    }
+
+    int wrong = 0, looked = 0;
+    unsigned int random = 12345;
+    const Uint64 start = SDL_GetPerformanceCounter();
+    for (int n = 0; n < TIMES && !refused; ++n) {
+        random = random * 1103515245 + 12345;
+        const int *size = SIZES[(random >> 16) % SIZE_COUNT];
+        fill(n);
+        const GLuint t = makeTexture(size[0], size[1], pixels.data());
+        if (n % 3 == 0) {
+            const GLuint fbo = makeFramebuffer(t);
+            refused = !useFramebuffer(fbo);
+            if (!refused) {
+                box(0, 0, size[0], size[1], n + 1);
+                glDisable(GL_SCISSOR_TEST);
+                draw(t);
+            }
+            if (n % 60 == 0 && !refused) {
+                wrong += !same(10, 50, n + 1);
+                ++looked;
+            }
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glDeleteFramebuffers(1, &fbo);
+            vitaFramebufferDeleted(fbo);
+        } else {
+            draw(t);
+            if (n % 50 == 1 && !refused) {
+                wrong += !same(50, 10, n);
+                ++looked;
+            }
+        }
+        glDeleteTextures(1, &t);
+        vitaTextureDeleted(t);
+    }
+    const float ms = (SDL_GetPerformanceCounter() - start) * 1000.f / SDL_GetPerformanceFrequency();
+
+    for (int i = 0; i < KEPT && !refused; ++i) {
+        draw(kept[i]);
+        wrong += !same(3, 3, i) + !same(60, 60, i);
+        looked += 2;
+    }
+    const unsigned int error = glGetError();
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &screenFbo);
+    vitaFramebufferDeleted(screenFbo);
+    glDeleteTextures(1, &screen);
+    vitaTextureDeleted(screen);
+    for (const GLuint t : kept) {
+        glDeleteTextures(1, &t);
+        vitaTextureDeleted(t);
+    }
+    glDeleteProgram(program);
+
+    char buf[160];
+    snprintf(buf, sizeof(buf), "probe: %d small textures: %.2f ms each, %d of %d pixels wrong, error %04x%s", TIMES, ms / TIMES,
+             wrong, looked, error, refused ? ", REFUSED" : "");
+    vitaBootLog(buf);
+    correct = correct && !wrong && !error && !refused;
+}
+
 void vitaProbeRun() {
     if (step < 0)
         return;
@@ -349,8 +476,11 @@ void vitaProbeRun() {
     vitaTargetsLimit(4);
     bool uploadsCorrect = true;
     float uploads = measureUploads(32, 32, uploadsCorrect);
+    measureUploads(1, 32, uploadsCorrect);
+    measureUploads(4, 4, uploadsCorrect);
     uploads += measureUploads(256, 256, uploadsCorrect);
     uploads += measureUploads(512, 384, uploadsCorrect);
+    churn(uploadsCorrect);
 
     /* A letter, a line of text, a dialogue, a full screen */
     static const int SIZES[][2] = {{32, 32}, {128, 64}, {480, 96}, {512, 384}};

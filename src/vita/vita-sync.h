@@ -10,7 +10,7 @@
 **
 ** Only the one of a render target matters (the rest of the driver copes with
 ** textures that have none, if its uploads in the background are off). These
-** hooks give out nothing else.
+** hooks give out nothing else, and wait for the uploads by the GPU.
 */
 
 #ifndef VITA_SYNC_H
