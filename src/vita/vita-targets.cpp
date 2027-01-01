@@ -7,19 +7,24 @@
 #ifdef __vita__
 
 #include "vita-targets.h"
+#include "vita-mem.h"
 
 #include <GLES2/gl2.h>
 #include <SDL_timer.h>
 
 #include <stddef.h>
+#include <stdio.h>
 
 #include <unordered_map>
 #include <vector>
 
-/* 8, less the screen and one to spare */
-static const size_t MAX_LIVE = 6;
+/* 8, less the screen and one to spare. Goes down when the driver refuses one
+ * before that. */
+static size_t maxLive = 6;
 
 VitaReleaseMethod vitaReleaseMethod = VITA_RELEASE_UPLOAD;
+
+extern void vitaBootLog(const char *msg);
 
 struct Texture {
     int width, height;
@@ -109,6 +114,47 @@ static void release(GLuint tex, const Texture &t) {
         std::vector<unsigned char>().swap(pixels);
 }
 
+/* Takes its target away from the texture used the longest time ago. */
+static void releaseOldest() {
+    const GLuint oldest = live.front();
+    live.erase(live.begin());
+    const auto t = textures.find(oldest);
+    if (t == textures.end() || !t->second.fbo)
+        return;
+    release(oldest, t->second);
+    glBindTexture(GL_TEXTURE_2D, bound);
+    ++released;
+}
+
+/* Has the driver make the target now, as it says nothing when it cannot do it
+ * in the middle of a drawing. Releases others until it can. */
+static bool makeTarget(GLuint fbo, GLuint tex) {
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    while (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_UNSUPPORTED) {
+        const GLenum error = glGetError();
+        char buf[160];
+        snprintf(buf, sizeof(buf), "targets: refused with %u in use (limit %u), %u released, %u textures, error %04x",
+                 (unsigned)live.size(), (unsigned)maxLive, released, (unsigned)textures.size(), (unsigned)error);
+        vitaBootLog(buf);
+        vitaLogMemory("targets: refused");
+
+        /* The driver crashes when a refused framebuffer is bound again. */
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &fbo);
+        const bool more = !live.empty();
+        if (more) {
+            maxLive = live.size();
+            releaseOldest();
+            glFinish();
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        if (!more)
+            return false;
+    }
+    return true;
+}
+
 void vitaFramebufferUsed(unsigned int fbo) {
     if (!fbo)
         return;
@@ -119,16 +165,13 @@ void vitaFramebufferUsed(unsigned int fbo) {
     if (!live.empty() && live.back() == tex)
         return;
 
+    const size_t before = live.size();
     forget(tex);
-    while (live.size() >= MAX_LIVE) {
-        const GLuint oldest = live.front();
-        live.erase(live.begin());
-        const auto t = textures.find(oldest);
-        if (t == textures.end() || !t->second.fbo)
-            continue;
-        release(oldest, t->second);
-        glBindTexture(GL_TEXTURE_2D, bound);
-        ++released;
+    if (live.size() == before) {
+        while (live.size() >= maxLive)
+            releaseOldest();
+        if (!makeTarget(fbo, tex))
+            return;
     }
     live.push_back(tex);
 }

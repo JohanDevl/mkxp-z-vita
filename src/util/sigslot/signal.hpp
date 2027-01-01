@@ -1606,6 +1606,14 @@ using signal_st = signal_base<detail::null_mutex, T...>;
  * Recursive signal emission and emission cycles are supported too.
  */
 template <typename... T>
+#ifdef __vita__
+/* Here a std::mutex is a semaphore of the kernel or two, and every Table,
+ * Color, Tone and Rect of a game has a signal: thousands of kernel objects.
+ * The GPU driver seems to get fewer render targets when there are that many.
+ * These are only used with Ruby's lock or the graphics lock held. */
+using signal = signal_base<detail::null_mutex, T...>;
+#else
 using signal = signal_base<std::mutex, T...>;
+#endif
 
 } // namespace sigslot

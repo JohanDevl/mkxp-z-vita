@@ -81,7 +81,8 @@ struct SharedState
 	Font &defaultFont() const;
 	SharedMidiState &midiState() const;
 
-	sigslot::signal<> prepareDraw;
+	/* With a real mutex: emitted while drawing, without Ruby's lock */
+	sigslot::signal_base<std::mutex> prepareDraw;
 
 	unsigned int genTimeStamp();
     
