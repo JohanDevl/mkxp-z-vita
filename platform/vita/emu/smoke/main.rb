@@ -44,6 +44,10 @@ check('data dir') { File.open(System.data_directory + '/x.dat', 'wb') { |f| f.wr
 check('load_data') { load_data('Data/Scripts.rxdata').size == 1 }
 check('case insensitive bitmap') { Bitmap.new('graphics/tilesets/SET').width == 256 }
 check('accented file') { Bitmap.new('Graphics/Pictures/Été').width == 64 }
+check('picture kept after dispose') { n = 'Graphics/Pictures/Été'; b = Bitmap.new('Graphics/Tilesets/set'); c = b.get_pixel(40, 40); b.dispose; b = Bitmap.new('Graphics/Tilesets/set'); ok = b.get_pixel(40, 40) == c && b.width == 256; b.fill_rect(b.rect, Color.new(1, 2, 3)); b.dispose; b = Bitmap.new('Graphics/Tilesets/set'); ok && b.get_pixel(40, 40) == c && Bitmap.new(n).width == 64 }
+check('file lookups') { File.exist?('Graphics/Pictures/Été.png') && !File.exist?('Graphics/Tilesets/none.png') && File.directory?('Graphics/Tilesets') && File.size('Graphics/Tilesets/set.png') > 50 && !File.exist?('Game.rgssad') }
+check('file made in Graphics') { File.write('Graphics/new.txt', 'x'); ok = File.exist?('Graphics/new.txt'); File.delete('Graphics/new.txt'); ok && !File.exist?('Graphics/new.txt') }
+check('GC.start') { GC.start; GC.start(full_mark: false); GC.start(full_mark: true, immediate_sweep: true); true }
 check('missing bitmap raises') { begin; Bitmap.new('Graphics/nope'); false; rescue StandardError; true; end }
 check('bitmap get_pixel') { b = Bitmap.new(8, 8); b.fill_rect(0, 0, 8, 8, Color.new(10, 20, 30)); c = b.get_pixel(3, 3); [c.red, c.green, c.blue] == [10, 20, 30] }
 check('set_pixel') { b = Bitmap.new(8, 8); b.set_pixel(1, 2, Color.new(200, 100, 50, 255)); c = b.get_pixel(1, 2); [c.red, c.green, c.blue, c.alpha] == [200, 100, 50, 255] }

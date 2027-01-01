@@ -86,6 +86,10 @@ if gfx_backend == 'gles'
         global_link_args += '-Wl,--wrap=_init_vita_heap'
         # src/vita/vita-gl.cpp gives the GPU driver more memory
         global_link_args += '-Wl,--wrap=PVRSRVCreateVirtualAppHint'
+        # src/vita/vita-io.cpp keeps lookups of missing files off the card
+        foreach f : ['Getstat', 'Open', 'Read', 'Mkdir', 'Rename']
+            global_link_args += '-Wl,--wrap=sceIo' + f
+        endforeach
     endif
     # GLES2 on the Vita is provided at runtime by the PVR_PSP2 (Piglet)
     # driver through the pib wrapper. SDL2 must be built with

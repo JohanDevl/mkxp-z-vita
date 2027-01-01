@@ -21,6 +21,7 @@
 
 #ifdef __vita__
 #include "vita/vita-mem.h"
+#include "vita/vita-cost.h"
 #endif
 #include "graphics.h"
 
@@ -1014,6 +1015,10 @@ struct GraphicsPrivate {
     }
     
     void swapGLBuffer() {
+#ifdef __vita__
+        VitaCost::end(VitaCost::DRAW);
+        VitaCost cost(VitaCost::SWAP);
+#endif
         fpsLimiter.delay();
         SDL_GL_SwapWindow(threadData->window);
         
@@ -1055,6 +1060,9 @@ struct GraphicsPrivate {
     }
     
     void redrawScreen() {
+#ifdef __vita__
+        VitaCost::begin(VitaCost::DRAW);
+#endif
         screen.composite();
         
         // maybe unspaghetti this later

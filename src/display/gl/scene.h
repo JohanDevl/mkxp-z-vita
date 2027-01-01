@@ -112,6 +112,9 @@ protected:
 	 */
 	virtual void draw() = 0;
 
+	/* Whether draw() takes care of SpriteBatch itself */
+	virtual bool usesSpriteBatch() const { return false; }
+
 	// FIXME: This should be a signal
 	virtual void onGeometryChange(const Scene::Geometry &) {}
 

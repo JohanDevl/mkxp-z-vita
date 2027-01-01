@@ -116,6 +116,21 @@ The emulator has neither limit by itself: `GLES_HLE_MAX_RT` sets how many render
 targets textures can have (7 by default), `GLES_HLE_MAX_SYNC` how many sync objects
 the driver can make without the hooks (38 behaves like the console).
 
+## Speed
+
+`boot.log` has a `speed:` line every minute, and a `slow:` line for each frame over
+250 ms that tells what it spent its time on (`src/vita/vita-cost.h`). The emulator
+shows how much work there is, not how long it takes on the console:
+
+- A draw call costs about 0.1 ms with this driver, and Essentials makes a sprite of
+  every tile. `src/display/gl/spritebatch.cpp` draws sprites that follow each other
+  with the same texture and effects in one call.
+- Looking up a missing file means reading its folder. `src/vita/vita-io.cpp` answers
+  for `Graphics` and `Audio` from the list of files made at the start.
+- Pictures that were released unchanged are taken back from the texture pool instead
+  of being decoded again, and `GC.start` only does a full collection every 5 minutes
+  or when memory is short.
+
 ## Licensing
 
 GPLv2+ like the rest of mkxp-z. `enable-https=false` keeps mkxp-z's own

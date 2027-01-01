@@ -35,6 +35,9 @@ public:
 	TEXFBO request(int width, int height);
 	void release(TEXFBO &obj);
 
+	/* Gives back the released texture with this content, if it is still there */
+	bool requestContent(uint64_t content, TEXFBO &obj);
+
 	void disable();
 
 	/* Deletes the cached objects */

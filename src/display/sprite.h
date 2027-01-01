@@ -82,6 +82,7 @@ private:
 	SpritePrivate *p;
 
 	void draw();
+	bool usesSpriteBatch() const { return true; }
 	void onGeometryChange(const Scene::Geometry &);
 
 	void releaseResources();

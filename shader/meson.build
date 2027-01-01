@@ -13,6 +13,7 @@ embedded_shaders = [
     'simpleColor.frag',
     'simpleAlpha.frag',
     'simpleAlphaUni.frag',
+    'spriteBatch.frag',
     'tilemap.frag',
     'flashMap.frag',
     'bicubic.frag',

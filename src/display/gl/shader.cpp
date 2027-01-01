@@ -44,6 +44,7 @@
 #include "simpleColor.frag.xxd"
 #include "simpleAlpha.frag.xxd"
 #include "simpleAlphaUni.frag.xxd"
+#include "spriteBatch.frag.xxd"
 #include "tilemap.frag.xxd"
 #include "flashMap.frag.xxd"
 #include "bicubic.frag.xxd"
@@ -481,6 +482,29 @@ void XbrzSpriteShader::setTargetScale(const Vec2 &value)
 	gl.Uniform2f(u_targetScale, value.x, value.y);
 }
 #endif
+
+#ifdef __vita__
+SpriteBatchShader::SpriteBatchShader()
+{
+	INIT_SHADER(simpleColor, spriteBatch, SpriteBatchShader);
+
+	ShaderBase::init();
+
+	GET_U(tone);
+	GET_U(color);
+}
+
+void SpriteBatchShader::setTone(const Vec4 &value)
+{
+	setVec4Uniform(u_tone, value);
+}
+
+void SpriteBatchShader::setColor(const Vec4 &value)
+{
+	setVec4Uniform(u_color, value);
+}
+#endif
+
 
 AlphaSpriteShader::AlphaSpriteShader()
 {

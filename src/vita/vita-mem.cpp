@@ -13,6 +13,7 @@
 
 #include "vita-mem.h"
 #include "vita-targets.h"
+#include "vita-cost.h"
 
 #include <SDL_timer.h>
 #include <malloc.h>
@@ -108,6 +109,16 @@ void vitaLogMemory(const char *when) {
     vitaBootLog(buf);
 }
 
+bool vitaMemoryTight() {
+    SceKernelFreeMemorySizeInfo info;
+    info.size = sizeof(info);
+    if (sceKernelGetFreeMemorySize(&info) >= 0 && info.size_cdram < 12 * MiB && info.size_user < 24 * MiB)
+        return true;
+    /* arena is what was ever used, fordblks what is free in it. */
+    const struct mallinfo mi = mallinfo();
+    return _newlib_heap_size_user - mi.arena + mi.fordblks < 32 * MiB;
+}
+
 /* The bindings catch the engine's own exceptions, not std::bad_alloc: the
  * process is about to abort, so at least say why. */
 static void outOfMemory() {
@@ -137,6 +148,7 @@ static void trackSpeed() {
     const float ms = (now - last) * 1000.f / second;
     last = now;
     ++frames;
+    VitaCost::frame(ms);
     slow += ms > 50;
     if (ms > longest)
         longest = ms;
@@ -147,6 +159,7 @@ static void trackSpeed() {
     snprintf(buf, sizeof(buf), "speed: %.1f frames per second, %u took over 50 ms, longest %.0f ms, %u targets released",
              frames * (float)second / (now - minute), slow, longest, vitaTargetsReleased() - released);
     vitaBootLog(buf);
+    VitaCost::average();
     vitaLogMemory("running");
     /* Without the time this took */
     last = minute = SDL_GetPerformanceCounter();

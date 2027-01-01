@@ -136,7 +136,10 @@ RB_METHOD(mkxpSystemMemory);
 RB_METHOD(mkxpReloadPathCache);
 #ifdef __vita__
 #include "vita/vita-progress.h"
+#include "vita/vita-cost.h"
+#include <ruby/debug.h>
 void vitaLogMemory(const char *when);
+bool vitaMemoryTight();
 RB_METHOD(mkxpLogMemory);
 #endif
 RB_METHOD(mkxpAddPath);
@@ -161,8 +164,27 @@ VALUE json2rb(json5pp::value const &v);
 json5pp::value rb2json(VALUE v);
 
 RB_METHOD(mkxpParseCSV);
+#ifdef __vita__
+RB_METHOD(mkxpMemoryTight);
+#endif
+
+#ifdef __vita__
+/* How long the garbage collector keeps the game waiting */
+static void onGC(VALUE event, void *) {
+    if (rb_tracearg_event_flag(rb_tracearg_from_tracepoint(event)) == RUBY_INTERNAL_EVENT_GC_ENTER)
+        VitaCost::begin(VitaCost::GC);
+    else
+        VitaCost::end(VitaCost::GC);
+}
+#endif
 
 static void mriBindingInit() {
+#ifdef __vita__
+    static VALUE gcEvents;
+    gcEvents = rb_tracepoint_new(0, RUBY_INTERNAL_EVENT_GC_ENTER | RUBY_INTERNAL_EVENT_GC_EXIT, onGC, 0);
+    rb_gc_register_address(&gcEvents);
+    rb_tracepoint_enable(gcEvents);
+#endif
     tableBindingInit();
     etcBindingInit();
     fontBindingInit();
@@ -222,6 +244,17 @@ static void mriBindingInit() {
         assert(!"unreachable");
     
     VALUE mod = rb_define_module("System");
+#ifdef __vita__
+    /* A full collection keeps the game waiting for more than a second with the
+     * million objects of an Essentials game, and RPG::Cache.clear asks for one
+     * on every change of map. A partial one does, most of the time. */
+    _rb_define_module_function(mod, "memory_tight?", mkxpMemoryTight);
+    rb_eval_string("module GC; class << self; alias __start start; "
+                   "def start(**options); now = Process.clock_gettime(Process::CLOCK_MONOTONIC); "
+                   "if options[:full_mark] != false; "
+                   "if @__full && now - @__full < 300 && !System.memory_tight?; options[:full_mark] = false; "
+                   "else; @__full = now; end; end; __start(**options); end; end; end");
+#endif
     _rb_define_module_function(mod, "delta", mkxpDelta);
     _rb_define_module_function(mod, "uptime", mkxpDelta);
     _rb_define_module_function(mod, "data_directory", mkxpDataDirectory);
@@ -552,6 +585,12 @@ RB_METHOD(mkxpSystemMemory) {
 }
 
 #ifdef __vita__
+/* System.memory_tight?: whether waste should go now */
+RB_METHOD(mkxpMemoryTight) {
+    RB_UNUSED_PARAM;
+    return rb_bool_new(vitaMemoryTight());
+}
+
 /* System.log_memory("where"): a line in boot.log */
 RB_METHOD(mkxpLogMemory) {
     RB_UNUSED_PARAM;

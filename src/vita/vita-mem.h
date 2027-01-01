@@ -17,6 +17,9 @@
 /* Writes the state of the heap and of the kernel's budgets to boot.log. */
 void vitaLogMemory(const char *when);
 
+/* Whether the heap or the memory for textures is nearly used up */
+bool vitaMemoryTight();
+
 /* Logs the memory state when operator new fails. */
 void vitaInstallMemoryHandler();
 

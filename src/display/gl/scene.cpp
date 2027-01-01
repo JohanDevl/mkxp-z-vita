@@ -21,6 +21,7 @@
 
 #include "scene.h"
 #include "sharedstate.h"
+#include "spritebatch.h"
 
 Scene::Scene()
 {}
@@ -96,9 +97,17 @@ void Scene::composite()
 	{
 		SceneElement *e = iter->data;
 
-		if (e->visible)
-			e->draw();
+		if (!e->visible)
+			continue;
+#ifdef __vita__
+		if (!e->usesSpriteBatch())
+			SpriteBatch::flush();
+#endif
+		e->draw();
 	}
+#ifdef __vita__
+	SpriteBatch::flush();
+#endif
 }
 
 

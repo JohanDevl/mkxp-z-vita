@@ -22,12 +22,14 @@
 #ifndef GLUTIL_H
 #define GLUTIL_H
 
+#include <stdint.h>
 #include "gl-fun.h"
 #include "etc-internal.h"
 #include "sharedstate.h"
 #include "config.h"
 #ifdef __vita__
 #include "vita/vita-targets.h"
+#include "vita/vita-cost.h"
 #endif
 
 /* Struct wrapping GLuint for some light type safety */
@@ -89,6 +91,9 @@ namespace TEX
 
 	static inline void uploadImage(GLsizei width, GLsizei height, const void *data, GLenum format)
 	{
+#ifdef __vita__
+		VitaCost cost(VitaCost::UPLOAD);
+#endif
 		gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, format, GL_UNSIGNED_BYTE, data);
 #ifdef __vita__
 		vitaTextureImage(width, height);
@@ -97,6 +102,9 @@ namespace TEX
 
 	static inline void uploadSubImage(GLint x, GLint y, GLsizei width, GLsizei height, const void *data, GLenum format)
 	{
+#ifdef __vita__
+		VitaCost cost(VitaCost::UPLOAD);
+#endif
 		gl.TexSubImage2D(GL_TEXTURE_2D, 0, x, y, width, height, format, GL_UNSIGNED_BYTE, data);
 	}
 
@@ -246,8 +254,11 @@ struct TEXFBO
 	/* Drawing into fbo is known to work */
 	bool ready;
 
+	/* What the texture was loaded from and still shows, or 0 */
+	uint64_t content;
+
 	TEXFBO()
-	    : tex(0), fbo(0), width(0), height(0), selfHires(nullptr), ready(false)
+	    : tex(0), fbo(0), width(0), height(0), selfHires(nullptr), ready(false), content(0)
 	{}
 
 	bool operator==(const TEXFBO &other) const

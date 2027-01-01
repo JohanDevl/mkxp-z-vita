@@ -50,6 +50,9 @@
 #include "debugwriter.h"
 
 #include "sigslot/signal.hpp"
+#ifdef __vita__
+#include "vita/vita-io.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -554,6 +557,7 @@ struct BitmapPrivate
             SDL_FreeSurface(surface);
             surface = 0;
         }
+        gl.content = 0;
         
         self->modified();
     }
@@ -620,6 +624,9 @@ struct BitmapOpenHandler : FileSystem::OpenHandler
                 return false;
             }
         } else {
+#ifdef __vita__
+            VitaCost cost(VitaCost::DECODE);
+#endif
             surface = IMG_LoadTyped_RW(&ops, 1, ext);
         }
         return (surface || gif);
@@ -645,6 +652,19 @@ Bitmap::Bitmap(const char *filename)
             hiresBitmap = nullptr;
         }
     }
+
+#ifdef __vita__
+    /* Games let go of all their pictures between two maps, and then load most
+     * of them again. */
+    const uint64_t content = hiresBitmap ? 0 : vitaPictureKey(filename);
+    TEXFBO kept;
+    if (content && shState->texPool().requestContent(content, kept)) {
+        p = new BitmapPrivate(this);
+        p->gl = kept;
+        p->addTaintedArea(rect());
+        return;
+    }
+#endif
 
     BitmapOpenHandler handler;
     try {
@@ -800,6 +820,10 @@ Bitmap::Bitmap(const char *filename)
     SDL_Surface *imgSurf = handler.surface;
 
     initFromSurface(imgSurf, hiresBitmap, hiresBitmap && hiresBitmap->isMega());
+#ifdef __vita__
+    if (!p->megaSurface)
+        p->gl.content = content;
+#endif
 }
 
 Bitmap::Bitmap(int width, int height, bool isHires)

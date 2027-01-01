@@ -115,9 +115,14 @@ TEXFBO TexPool::request(int width, int height)
 
 	if (!bucket.empty())
 	{
-		/* Found one! */
-		cnode = bucket.back();
-		bucket.pop_back();
+		/* Found one! Rather not one that may be asked for again, and if
+		 * they all may, the one released first. */
+		CNodeList::iterator found = bucket.begin();
+		for (CNodeList::iterator it = bucket.begin(); it != bucket.end(); ++it)
+			if (!it->obj.content)
+				found = it;
+		cnode = *found;
+		bucket.erase(found);
 
 		p->priorityQueue.erase(cnode.prioIter);
 
@@ -126,6 +131,7 @@ TEXFBO TexPool::request(int width, int height)
 
 		/* A new image for the texture also discards its render target */
 		cnode.obj.ready = false;
+		cnode.obj.content = 0;
 
 //		Debug() << "TexPool: <?+> (" << width << height << ")";
 
@@ -146,6 +152,35 @@ TEXFBO TexPool::request(int width, int height)
 //	Debug() << "TexPool: <?-> (" << width << height << ")";
 
 	return cnode.obj;
+}
+
+bool TexPool::requestContent(uint64_t content, TEXFBO &obj)
+{
+	for (const TEXFBO &candidate : p->priorityQueue)
+	{
+		if (candidate.content != content)
+			continue;
+
+		Size size(candidate.width, candidate.height);
+		CNodeList &bucket = p->poolHash[size];
+
+		for (CNodeList::iterator it = bucket.begin(); it != bucket.end(); ++it)
+		{
+			if (it->obj.content != content)
+				continue;
+
+			const CacheNode cnode = *it;
+			bucket.erase(it);
+			p->priorityQueue.erase(cnode.prioIter);
+			p->memSize -= byteCount(size);
+			--p->objCount;
+
+			obj = cnode.obj;
+			return true;
+		}
+		return false;
+	}
+	return false;
 }
 
 void TexPool::release(TEXFBO &obj)

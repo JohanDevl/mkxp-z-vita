@@ -159,6 +159,7 @@ main_source = files(
     'display/gl/gl-meta.cpp',
     'display/gl/glstate.cpp',
     'display/gl/scene.cpp',
+    'display/gl/spritebatch.cpp',
     'display/gl/shader.cpp',
     'display/gl/texpool.cpp',
     'display/gl/tileatlas.cpp',
@@ -186,7 +187,7 @@ main_source = files(
 if host_system == 'vita'
     # cpp-httplib needs ifaddrs.h/BSD sockets that newlib lacks; the
     # stub keeps the HTTPLite module present but raises on use.
-    main_source += files('vita/net-stub.cpp', 'vita/vita-paths.cpp', 'vita/vita-mem.cpp', 'vita/vita-msgbox.cpp', 'vita/vita-names.cpp', 'vita/vita-progress.cpp', 'vita/vita-gl.cpp', 'vita/vita-probe.cpp', 'vita/vita-targets.cpp', 'vita/vita-sync.cpp')
+    main_source += files('vita/net-stub.cpp', 'vita/vita-paths.cpp', 'vita/vita-mem.cpp', 'vita/vita-msgbox.cpp', 'vita/vita-names.cpp', 'vita/vita-progress.cpp', 'vita/vita-gl.cpp', 'vita/vita-probe.cpp', 'vita/vita-targets.cpp', 'vita/vita-sync.cpp', 'vita/vita-io.cpp', 'vita/vita-cost.cpp')
     global_include_dirs += include_directories('vita')
     # newlib hides POSIX declarations (strdup, strerror_r, ...) under
     # -std=c++NN; the sources expect them.

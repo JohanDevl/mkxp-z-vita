@@ -62,6 +62,7 @@
 #include <stdarg.h>
 #include "vita/vita-mem.h"
 #include "vita/vita-sync.h"
+#include "vita/vita-cost.h"
 
 /* Bring-up breadcrumbs: appended to ux0:data/RPGPlayer/boot.log so a
  * hardware crash can be bisected without a debugger. If the file does
@@ -248,6 +249,7 @@ int rgssThreadFun(void *userdata) {
   VITA_BOOTLOG("rgss: SharedState ok, starting scripts");
 #ifdef __vita__
   vitaLogMemory("engine ready");
+  VitaCost::start();
   vitaSyncLog("engine ready");
   vitaProbeRun();
   if (!vitaHasExtendedMemory()) {

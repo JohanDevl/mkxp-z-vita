@@ -35,6 +35,7 @@
 #include "shader.h"
 #include "glstate.h"
 #include "quadarray.h"
+#include "spritebatch.h"
 
 // TODO: Replace M_PI with std::numbers::pi once we upgrade to C++20.
 #include <math.h>
@@ -997,6 +998,32 @@ void Sprite::draw()
     {
         scalingMethod = shState->config().bitmapSmoothScaling;
     }
+
+#ifdef __vita__
+    const bool ownDraw = p->bushDepth != 0 || p->invert || p->wave.active ||
+                         (p->pattern && !p->pattern->isDisposed()) ||
+                         p->bitmap->isMega() || p->bitmap->isAnimated() || p->bitmap->hasHires() ||
+                         (!renderEffect && scalingMethod != NearestNeighbor);
+    if (!ownDraw)
+    {
+        const TEXFBO &tex = p->bitmap->getGLTypes();
+
+        SpriteBatch::Key key;
+        key.tex = tex.tex;
+        key.texSize = Vec2i(tex.width, tex.height);
+        key.blendType = p->blendType;
+        key.effect = renderEffect;
+        if (renderEffect)
+        {
+            key.tone = p->tone->norm;
+            key.color = (flashing && flashColor.w > p->color->norm.w) ? flashColor : p->color->norm;
+        }
+
+        SpriteBatch::add(key, p->quad.vert, p->trans.getMatrix(), p->opacity.norm);
+        return;
+    }
+    SpriteBatch::flush();
+#endif
 
     if (renderEffect)
     {

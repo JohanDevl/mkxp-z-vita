@@ -158,6 +158,20 @@ private:
 	GLint u_spriteMat, u_alpha;
 };
 
+#ifdef __vita__
+class SpriteBatchShader : public ShaderBase
+{
+public:
+	SpriteBatchShader();
+
+	void setTone(const Vec4 &value);
+	void setColor(const Vec4 &value);
+
+private:
+	GLint u_tone, u_color;
+};
+#endif
+
 class TransShader : public ShaderBase
 {
 public:
@@ -458,6 +472,9 @@ struct ShaderSet
 	SimpleAlphaShader simpleAlpha;
 	SimpleSpriteShader simpleSprite;
 	AlphaSpriteShader alphaSprite;
+#ifdef __vita__
+	SpriteBatchShader spriteBatch;
+#endif
 	SpriteShader sprite;
 	PlaneShader plane;
 	GrayShader gray;

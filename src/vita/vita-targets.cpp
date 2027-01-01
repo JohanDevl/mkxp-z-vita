@@ -8,6 +8,7 @@
 
 #include "vita-targets.h"
 #include "vita-mem.h"
+#include "vita-cost.h"
 #include "vita-sync.h"
 
 #include <GLES2/gl2.h>
@@ -83,6 +84,7 @@ void vitaFramebufferDeleted(unsigned int fbo) {
 }
 
 static void release(GLuint tex, const Texture &t) {
+    VitaCost cost(VitaCost::TARGET);
     static std::vector<unsigned char> pixels;
     pixels.resize((size_t)t.width * t.height * 4);
 

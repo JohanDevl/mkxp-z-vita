@@ -31,6 +31,7 @@
 #include "eventthread.h"
 #include "sharedstate.h"
 #ifdef __vita__
+#include "vita/vita-io.h"
 #include "vita/vita-names.h"
 #include "vita/vita-progress.h"
 #include <psp2/io/dirent.h>
@@ -519,6 +520,8 @@ static void scanFolder(CacheEnumData &data, const std::string &native, const std
     if (vitaComposeName(name) != name)
       data.decomposed.push_back(path);
 
+    vitaFilesAdd(path);
+
     if (isFolder) {
       folders.push_back(name);
       continue;
@@ -554,9 +557,15 @@ static bool scanSearchPath(CacheEnumData &data) {
   }
   PHYSFS_freeList(paths);
 
-  if (plain)
+  if (plain) {
+    /* One folder only: a file may be missing in one and not in the other */
+    if (roots.size() == 1)
+      vitaFilesBegin(roots[0]);
     for (const std::string &root : roots)
       scanFolder(data, root, "");
+    if (roots.size() == 1)
+      vitaFilesEnd();
+  }
   return plain;
 }
 #endif
