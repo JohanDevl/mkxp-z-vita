@@ -57,6 +57,7 @@
 #include <psp2/power.h>
 #include <psp2/kernel/processmgr.h>
 #include "vita/vita-msgbox.h"
+#include "vita/vita-probe.h"
 #include <taihen.h>
 #include <stdarg.h>
 #include "vita/vita-mem.h"
@@ -83,6 +84,7 @@ void vitaBootLog(const char *msg) {
         fputc('\n', f);
         fclose(f);
     }
+    vitaProbeLog(msg);
 }
 #define VITA_BOOTLOG(msg) vitaBootLog(msg)
 
@@ -242,6 +244,7 @@ int rgssThreadFun(void *userdata) {
   VITA_BOOTLOG("rgss: SharedState ok, starting scripts");
 #ifdef __vita__
   vitaLogMemory("engine ready");
+  vitaProbeRun();
   if (!vitaHasExtendedMemory()) {
     try {
       vitaShowMessageBox("The console did not grant the extended memory. "
@@ -319,6 +322,7 @@ int main(int argc, char *argv[]) {
     VITA_BOOTLOG("main: entered");
 #ifdef __vita__
     vitaInstallMemoryHandler();
+    const bool probing = vitaProbeSetup();
     vitaLogMemory("main");
     {
         /* Applications start at 333 MHz. Script heavy games need all the
@@ -450,6 +454,10 @@ int main(int argc, char *argv[]) {
     VITA_BOOTLOG("main: config constructed");
     conf.read(argc, argv);
     VITA_BOOTLOG("main: config read");
+#ifdef __vita__
+    if (probing)
+        conf.pathCache = false;
+#endif
 
 #if defined(__WIN32__)
     // Create a debug console in debug mode
