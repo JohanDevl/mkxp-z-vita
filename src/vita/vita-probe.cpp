@@ -1,8 +1,9 @@
 /*
 ** vita-probe.cpp
 **
-** How many render targets the GPU driver can have depends on limits of the
-** kernel that nobody documented. This measures them on the console.
+** Taking a render target away from a texture (vita-targets.cpp) relies on how
+** the GPU driver works inside, and its speed on the memory layout of textures.
+** Neither is documented, so the first start tries them on the console.
 **
 ** This file is part of mkxp-z (PS Vita port). GPLv2+.
 */
@@ -12,16 +13,14 @@
 #include "vita-probe.h"
 
 #include <GLES2/gl2.h>
-#include <SDL_stdinc.h>
 #include <SDL_timer.h>
-#include <SDL_video.h>
 #include <psp2/appmgr.h>
 #include <psp2/kernel/processmgr.h>
-#include <psp2/kernel/sysmem.h>
 #include <stdio.h>
-#include <string.h>
+#include <stdlib.h>
 
 #include "vita-progress.h"
+#include "vita-targets.h"
 
 #define ROOT "ux0:data/RPGPlayer/"
 #define PROBE ROOT "config/gpu-probe.txt"
@@ -29,33 +28,23 @@
 
 extern void vitaBootLog(const char *msg);
 
-VitaGpuHints vitaGpuHints = {16 * 1024, 50, 16 * 1024};
+VitaGpuHints vitaGpuHints = {4 * 1024, 50, 16 * 1024, 0};
 
-struct Step {
-    VitaGpuHints hints;
-    const char *modules; /* other than the installed ones */
-    const char *name;
-};
+/* OverloadTexLayout: the low 4 bits are for power of two sizes, the next 4 for
+ * the others; 0 is the driver's choice, 1 plain rows */
+static const unsigned int LAYOUTS[] = {0x00, 0x10, 0x11};
+static const int STEP_COUNT = sizeof(LAYOUTS) / sizeof(LAYOUTS[0]);
+static const int COUNT = 8;
 
-static const Step STEPS[] = {
-    {{16 * 1024, 50, 16 * 1024}, 0, "driver 16M, fragment 50K"},
-    {{16 * 1024, 12, 16 * 1024}, 0, "driver 16M, fragment 12K"},
-    {{4 * 1024, 12, 16 * 1024}, 0, "driver 4M, fragment 12K"},
-    {{16 * 1024, 50, 8 * 1024}, 0, "driver 16M, fragment 50K, parameters 8M"},
-    {{8 * 1024, 9, 8 * 1024}, 0, "driver 8M, fragment 9K, parameters 8M"},
-    {{16 * 1024, 50, 16 * 1024}, "app0:module-debug", "debug driver"},
-};
-static const int STEP_COUNT = sizeof(STEPS) / sizeof(STEPS[0]);
-static const int MAX_TARGETS = 150;
-
-/* gpu-probe.txt: the next step, then the best one so far and its result */
-static int step = -1, next = 0, best = -1, bestCount = -1;
+/* gpu-probe.txt: the next step, then the best result so far */
+static int step = -1, next = 0, bestStep = -1, bestMethod = VITA_RELEASE_UPLOAD;
+static float bestTime = 1e9f;
 static int lines = 0;
 
 static void saveState() {
     FILE *f = fopen(PROBE, "w");
     if (f) {
-        fprintf(f, "%d %d %d\n", next, best, bestCount);
+        fprintf(f, "%d %d %d %f\n", next, bestStep, bestMethod, bestTime);
         fclose(f);
     }
 }
@@ -70,164 +59,176 @@ void vitaProbeLog(const char *line) {
     }
 }
 
+static bool readChoice() {
+    FILE *f = fopen(CHOICE, "r");
+    if (!f)
+        return false;
+    VitaGpuHints h;
+    int method;
+    const bool ok = fscanf(f, "%u %u %u %x %d", &h.driver, &h.pdsFragment, &h.parameters, &h.layout, &method) == 5;
+    fclose(f);
+    if (ok) {
+        vitaGpuHints = h;
+        vitaReleaseMethod = method == VITA_RELEASE_PIXEL ? VITA_RELEASE_PIXEL : VITA_RELEASE_UPLOAD;
+    }
+    return ok;
+}
+
 bool vitaProbeSetup() {
     FILE *f = fopen(PROBE, "r");
-    if (!f) {
-        VitaGpuHints h;
-        if ((f = fopen(CHOICE, "r"))) {
-            if (fscanf(f, "%u %u %u", &h.driver, &h.pdsFragment, &h.parameters) == 3)
-                vitaGpuHints = h;
-            fclose(f);
-        }
+    if (!f && readChoice())
         return false;
+    if (f) {
+        if (fscanf(f, "%d %d %d %f", &next, &bestStep, &bestMethod, &bestTime) < 1 || next < 0)
+            next = 0;
+        fclose(f);
     }
-    if (fscanf(f, "%d %d %d", &next, &best, &bestCount) < 1 || next < 0)
-        next = 0;
-    fclose(f);
 
     if (next >= STEP_COUNT) {
-        if (best >= 0 && best < STEP_COUNT) {
-            vitaGpuHints = STEPS[best].hints;
-            if ((f = fopen(CHOICE, "w"))) {
-                fprintf(f, "%u %u %u\n", vitaGpuHints.driver, vitaGpuHints.pdsFragment, vitaGpuHints.parameters);
-                fclose(f);
-            }
+        if (bestStep >= 0 && bestStep < STEP_COUNT)
+            vitaGpuHints.layout = LAYOUTS[bestStep];
+        if ((f = fopen(CHOICE, "w"))) {
+            fprintf(f, "%u %u %u %x %d\n", vitaGpuHints.driver, vitaGpuHints.pdsFragment, vitaGpuHints.parameters,
+                    vitaGpuHints.layout, bestMethod);
+            fclose(f);
         }
         remove(PROBE);
+        readChoice();
         return false;
     }
 
     step = next++;
-    vitaGpuHints = STEPS[step].hints;
-    if (STEPS[step].modules)
-        SDL_setenv("VITA_MODULE_PATH", STEPS[step].modules, 1);
-
+    vitaGpuHints.layout = LAYOUTS[step];
     /* Written before the measure: a crash must not repeat it for ever. */
     saveState();
     return true;
 }
 
-struct Target {
-    GLuint tex, fbo;
-};
-
-static void drop(Target &t) {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glDeleteFramebuffers(1, &t.fbo);
-    glDeleteTextures(1, &t.tex);
+static void useFramebuffer(GLuint fbo) {
+    vitaFramebufferUsed(fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 }
 
-/* A failed target is deleted and never bound again. */
-static bool create(Target &t, int w, int h, unsigned int &status, unsigned int &error) {
-    while (glGetError() != GL_NO_ERROR) {}
-    glGenTextures(1, &t.tex);
-    glBindTexture(GL_TEXTURE_2D, t.tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
-    const unsigned int upload = glGetError();
-    glGenFramebuffers(1, &t.fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.tex, 0);
-    status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    error = upload != GL_NO_ERROR ? upload : glGetError();
-    if (status != GL_FRAMEBUFFER_COMPLETE) {
-        drop(t);
-        return false;
-    }
-    glClearColor(1, 0, 0, 1);
+/* Eight clearly different colours */
+static void colour(int i, unsigned char *c) {
+    c[0] = i & 1 ? 255 : 0;
+    c[1] = i & 2 ? 255 : 0;
+    c[2] = i & 4 ? 255 : 0;
+    c[3] = 255;
+}
+
+static void box(int x, int y, int w, int h, int i) {
+    unsigned char c[4];
+    colour(i & 7, c);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x, y, w, h);
+    glClearColor(c[0] / 255.f, c[1] / 255.f, c[2] / 255.f, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+}
+
+static bool same(int x, int y, int i) {
+    unsigned char want[4], got[4] = {1, 2, 3, 4};
+    colour(i & 7, want);
+    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, got);
+    for (int k = 0; k < 4; ++k)
+        if (abs(want[k] - got[k]) > 2)
+            return false;
     return true;
 }
 
-static void report(const char *what, int count, unsigned int status, unsigned int error) {
-    SceKernelFreeMemorySizeInfo info;
-    info.size = sizeof(info);
-    sceKernelGetFreeMemorySize(&info);
-    char buf[200];
-    snprintf(buf, sizeof(buf), "probe: %s: %d (status %04x error %04x, free main %d KiB cdram %d KiB)", what, count,
-             status, error, info.size_user / 1024, info.size_cdram / 1024);
-    vitaBootLog(buf);
-}
-
-static int fill(const char *what, Target *targets, int w, int h) {
-    unsigned int status = 0, error = 0;
-    int n = 0;
-    while (n < MAX_TARGETS && create(targets[n], w, h, status, error))
-        ++n;
-    report(what, n, status, error);
-    return n;
-}
-
-static void present() {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    vitaProgressScripts(step + 1, STEP_COUNT);
+/* Draws into more textures than there can be targets, over and over, and
+ * looks whether anything got lost. Returns ms per target taken away. */
+static float measure(VitaReleaseMethod method, int w, int h, bool &correct) {
+    vitaReleaseMethod = method;
+    GLuint tex[COUNT], fbo[COUNT];
+    for (int i = 0; i < COUNT; ++i) {
+        glGenTextures(1, &tex[i]);
+        glBindTexture(GL_TEXTURE_2D, tex[i]);
+        vitaTextureBound(tex[i]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+        vitaTextureImage(w, h);
+        glGenFramebuffers(1, &fbo[i]);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex[i], 0);
+        vitaFramebufferAttached(fbo[i], tex[i]);
+        useFramebuffer(fbo[i]);
+        box(0, 0, w, h, i);
+        box(0, 0, 2, 2, i + 1);
+        box(w / 2, h / 2, w / 4, h / 4, i + 2);
+    }
     glFinish();
-}
 
-static void restart() {
-    vitaBootLog("probe: starting again");
-    const int r = sceAppMgrLoadExec("app0:eboot.bin", NULL, NULL);
-    char buf[64];
-    snprintf(buf, sizeof(buf), "probe: LoadExec failed 0x%08x", (unsigned)r);
+    const unsigned int before = vitaTargetsReleased();
+    const Uint64 start = SDL_GetPerformanceCounter();
+    for (int round = 0; round < 3; ++round)
+        for (int i = 0; i < COUNT; ++i) {
+            useFramebuffer(fbo[i]);
+            box(4 + 4 * round, 4, 4, 4, i + 3 + round);
+        }
+    glFinish();
+    const float ms = (SDL_GetPerformanceCounter() - start) * 1000.f / SDL_GetPerformanceFrequency();
+    const unsigned int releases = vitaTargetsReleased() - before;
+
+    int wrong = 0;
+    for (int i = 0; i < COUNT; ++i) {
+        useFramebuffer(fbo[i]);
+        wrong += !same(0, 0, i + 1);
+        wrong += !same(w - 1, h - 1, i);
+        wrong += !same(w / 2 + 1, h / 2 + 1, i + 2);
+        for (int round = 0; round < 3; ++round)
+            wrong += !same(5 + 4 * round, 5, i + 3 + round);
+    }
+    unsigned int error = glGetError();
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDisable(GL_SCISSOR_TEST);
+    for (int i = 0; i < COUNT; ++i) {
+        glDeleteFramebuffers(1, &fbo[i]);
+        vitaFramebufferDeleted(fbo[i]);
+        glDeleteTextures(1, &tex[i]);
+        vitaTextureDeleted(tex[i]);
+    }
+
+    const float each = releases ? ms / releases : 1e9f;
+    char buf[160];
+    snprintf(buf, sizeof(buf), "probe: layout %02x method %d %dx%d: %.2f ms each, %u releases, %d of %d pixels wrong, error %04x",
+             LAYOUTS[step], (int)method, w, h, each, releases, wrong, COUNT * 6, error);
     vitaBootLog(buf);
-    sceKernelExitProcess(0);
+    correct = correct && !wrong && !error && releases;
+    return each;
 }
 
 void vitaProbeRun() {
     if (step < 0)
         return;
 
-    char buf[128];
-    snprintf(buf, sizeof(buf), "probe: step %d, %s", step, STEPS[step].name);
+    /* A letter, a line of text, a dialogue, a full screen */
+    static const int SIZES[][2] = {{32, 32}, {128, 64}, {480, 96}, {512, 384}};
+    for (int m = VITA_RELEASE_PIXEL; m <= VITA_RELEASE_UPLOAD; ++m) {
+        bool correct = true;
+        float total = 0;
+        for (size_t i = 0; i < sizeof(SIZES) / sizeof(SIZES[0]); ++i) {
+            total += measure((VitaReleaseMethod)m, SIZES[i][0], SIZES[i][1], correct);
+            vitaProgressScripts(step * 2 + m + 1, STEP_COUNT * 2);
+        }
+        if (correct && total < bestTime) {
+            bestStep = step;
+            bestMethod = m;
+            bestTime = total;
+        }
+        saveState();
+    }
+
+    vitaBootLog("probe: starting again");
+    const int r = sceAppMgrLoadExec("app0:eboot.bin", NULL, NULL);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "probe: LoadExec failed 0x%08x", (unsigned)r);
     vitaBootLog(buf);
-
-    static Target targets[MAX_TARGETS];
-    const int count = fill("targets 64x64", targets, 64, 64);
-
-    /* The debug driver is there for its messages, not to be kept. */
-    if (!STEPS[step].modules && count > bestCount) {
-        best = step;
-        bestCount = count;
-    }
-    saveState();
-
-    present();
-    for (int i = 0; i < count; ++i)
-        drop(targets[i]);
-    present();
-
-    /* Do deleted ones give everything back? */
-    const int again = fill("again after deleting", targets, 64, 64);
-    present();
-    for (int i = 0; i < again; ++i)
-        drop(targets[i]);
-    present();
-
-    unsigned int status = 0, error = 0;
-    int churn = 0;
-    for (; churn < 200; ++churn) {
-        Target t;
-        if (!create(t, 64, 64, status, error))
-            break;
-        drop(t);
-    }
-    report("one at a time", churn, status, error);
-    present();
-
-    static const int SIZES[][2] = {{1, 1}, {1, 32}, {32, 1}, {80, 80}, {124, 32}, {512, 384}, {1024, 1024}};
-    for (size_t i = 0; i < sizeof(SIZES) / sizeof(SIZES[0]); ++i) {
-        Target t;
-        const bool ok = create(t, SIZES[i][0], SIZES[i][1], status, error);
-        snprintf(buf, sizeof(buf), "size %dx%d", SIZES[i][0], SIZES[i][1]);
-        report(buf, ok, status, error);
-        if (ok)
-            drop(t);
-    }
-
-    restart();
+    sceKernelExitProcess(0);
 }
 
 #endif /* __vita__ */

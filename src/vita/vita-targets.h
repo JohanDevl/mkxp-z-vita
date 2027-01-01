@@ -1,0 +1,44 @@
+/*
+** vita-targets.h
+**
+** This file is part of mkxp-z (PS Vita port). GPLv2+.
+*/
+
+#ifndef MKXPZ_VITA_TARGETS_H
+#define MKXPZ_VITA_TARGETS_H
+
+#ifdef __vita__
+
+/* The console allows 8 render targets, the screen's included (measured with
+ * PVR_PSP2 3.9, whatever the driver's hints). The driver makes one for every
+ * texture that is drawn to and keeps it as long as the texture, and mkxp draws
+ * to a hundred of them. So the oldest target is taken away from its texture,
+ * which keeps its contents, whenever there would be too many.
+ *
+ * gl-util.h reports what happens to textures and framebuffers. */
+
+enum VitaReleaseMethod {
+    /* glCopyTexSubImage2D makes the driver drop the target of the texture it
+     * copies into, and one pixel copied over itself is enough. */
+    VITA_RELEASE_PIXEL = 0,
+    /* Read the texture and upload it again */
+    VITA_RELEASE_UPLOAD = 1
+};
+extern VitaReleaseMethod vitaReleaseMethod;
+
+void vitaTextureBound(unsigned int tex);
+/* New contents for the bound texture: no target any more */
+void vitaTextureImage(int width, int height);
+void vitaTextureDeleted(unsigned int tex);
+
+void vitaFramebufferAttached(unsigned int fbo, unsigned int tex);
+void vitaFramebufferDeleted(unsigned int fbo);
+/* Call before fbo is bound, respectively before the first draw into it */
+void vitaFramebufferUsed(unsigned int fbo);
+
+/* How many targets were taken away since the start */
+unsigned int vitaTargetsReleased();
+
+#endif /* __vita__ */
+
+#endif /* MKXPZ_VITA_TARGETS_H */

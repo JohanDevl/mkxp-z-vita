@@ -241,6 +241,7 @@ void TexPool::ensureReady(TEXFBO &obj)
 
 		obj.fbo = FBO::gen();
 		TEXFBO::linkFBO(obj);
+		FBO::bind(obj.fbo);
 
 		if (!vitaFramebufferReady())
 		{

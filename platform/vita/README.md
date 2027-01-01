@@ -30,6 +30,7 @@ The console needs taiHEN/HENkaku with unsafe homebrew enabled.
 | `games/<folder>/` | the games |
 | `saves/<game title>/` | saves, key bindings, the user's `mkxp.json` |
 | `config/boot.json` | `{"game": "<folder>"}` picks the game to start |
+| `config/gpu.txt` | GPU settings measured by the first start |
 | `boot.log`, `boot.prev.log` | log of this run and of the previous one |
 
 Buttons: cross confirms (C), circle cancels (B), triangle X, START opens the
@@ -96,9 +97,14 @@ of the console, and the exact amount of memory a given console grants.
 newlib heap (Ruby and the engine) to what is free at start minus what the GPU
 driver, the thread stacks and the fiber stacks need, and logs it.
 
-The driver has a block of its own, 4 MiB by default, that only fits two render
-targets on top of the screen; `src/vita/vita-gl.cpp` raises it to 16 MiB, for about
-230 bitmaps that are drawn to at the same time.
+## Render targets
+
+The console gives a program 8 render targets, the screen's included, and the driver
+keeps one for every texture that was ever drawn to. `src/vita/vita-targets.cpp`
+takes the oldest one away from its texture, without losing the contents, whenever a
+ninth would be needed. How to do that fastest depends on the driver, so the first
+start tries several ways, restarts a few times and keeps the best in
+`config/gpu.txt`. Delete that file to measure again; `probe.log` has the results.
 
 ## Licensing
 

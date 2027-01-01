@@ -12,6 +12,7 @@
 #ifdef __vita__
 
 #include "vita-mem.h"
+#include "vita-targets.h"
 
 #include <malloc.h>
 #include <new>
@@ -31,14 +32,14 @@ unsigned int sceLibcHeapSize = 32 * MiB;
 
 /* What the process needs from the main memory besides the newlib heap:
  *   32 MiB  the SceLibc heap above
- *   16 MiB  the GPU driver's own memory (vita-gl.cpp)
+ *    4 MiB  the GPU driver's own memory
  *   40 MiB  thread stacks (8 for the script thread), modules, fiber stacks
  *           (324 KiB each)
  *   48 MiB  render targets: the driver takes at least 72 KiB of main
  *           memory for every texture that is drawn into, and mkxp has one
  *           per bitmap, so this covers about 650 of them
  * Textures themselves live in the separate video memory. */
-static const int RESERVE = 136 * MiB;
+static const int RESERVE = 124 * MiB;
 /* A full Essentials game (Pokémon Decay) keeps 145 MiB of the heap busy:
  * 27 for the engine and the sound font, 68 for the compiled scripts, 45 for
  * the battle animations. */
@@ -99,9 +100,10 @@ void vitaLogMemory(const char *when) {
 
     char buf[256];
     snprintf(buf, sizeof(buf),
-             "mem: %s: heap %d of %u MiB (%d in use), free main %d (at start %d) cdram %d phycont %d MiB",
+             "mem: %s: heap %d of %u MiB (%d in use), free main %d (at start %d) cdram %d phycont %d MiB, %u targets released",
              when, (int)(mi.arena / MiB), _newlib_heap_size_user / MiB, (int)(mi.uordblks / MiB),
-             info.size_user / MiB, freeAtStart / MiB, info.size_cdram / MiB, info.size_phycont / MiB);
+             info.size_user / MiB, freeAtStart / MiB, info.size_cdram / MiB, info.size_phycont / MiB,
+             vitaTargetsReleased());
     vitaBootLog(buf);
 }
 

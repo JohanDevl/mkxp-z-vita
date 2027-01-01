@@ -296,10 +296,10 @@ index 74b3ef1..0b1bdeb 100644
  
 diff --git a/vita3k/modules/PvrGles/PvrGles.cpp b/vita3k/modules/PvrGles/PvrGles.cpp
 new file mode 100644
-index 0000000..2da1b55
+index 0000000..7409e41
 --- /dev/null
 +++ b/vita3k/modules/PvrGles/PvrGles.cpp
-@@ -0,0 +1,1712 @@
+@@ -0,0 +1,1717 @@
 +// GLES2/EGL HLE for the PVR_PSP2 driver modules, backed by the host's EGL + GLES2.
 +//
 +// Lets Vita3K run homebrew built against PVR_PSP2 (SDL2 VIDEO_VITA_PVR) without the driver
@@ -489,11 +489,10 @@ index 0000000..2da1b55
 +std::vector<SceUID> cdram_blocks;
 +constexpr size_t CDRAM_STEP = 1024 * 1024;
 +bool out_of_memory = false;
-+// The driver's own block (hint DriverMemorySize, 4 MiB by default) holds the shader code, the
-+// command buffers and 50 KiB of PDS code per render target. Measured on a console: with the
-+// default size only two targets fit next to the screen's.
-+constexpr size_t DRIVER_BASE = 3940 * 1024, DRIVER_PER_RT = 52 * 1024;
-+size_t driver_memory = 4 << 20;
++// The kernel gives a process 8 render targets, and the screen has one. Measured on a console with
++// every combination of driver hints. Textures keep theirs until they get a new image, are deleted
++// or are copied into.
++size_t max_rt = 7;
 +bool driver_crash = false;
 +size_t tex_bytes = 0, tex_bytes_peak = 0;
 +size_t fbo_peak = 0;
@@ -754,6 +753,13 @@ index 0000000..2da1b55
 +                drop_host(emuenv, thread_id, it->second);
 +}
 +
++// glCopyTex(Sub)Image2D drops the render target of the texture it writes to
++void drop_copy_target(EmuEnvState &emuenv, SceUID thread_id) {
++    const std::lock_guard<std::mutex> lock(stat_mutex);
++    if (const auto it = textures.find(bound_texture[active_unit]); it != textures.end())
++        free_rt(emuenv, thread_id, it->second);
++}
++
 +// A framebuffer's texture gets its render target with the first access to it
 +void touch_fbo(EmuEnvState &emuenv, SceUID thread_id) {
 +    if (!guest_fbo)
@@ -764,10 +770,10 @@ index 0000000..2da1b55
 +        drop_host(emuenv, thread_id, it->second);
 +    if (it == textures.end() || it->second.rt || it->second.failed)
 +        return;
-+    if (DRIVER_BASE + (rt_count + 2) * DRIVER_PER_RT > driver_memory) {
++    if (rt_count >= max_rt) {
 +        it->second.failed = true;
 +        pending_error = GL_OUT_OF_MEMORY;
-+        LOG_ERROR("GLES HLE: driver memory is full, no render target for a {}x{} texture ({} in use)", it->second.w, it->second.h, rt_count);
++        LOG_ERROR("GLES HLE: no render target left for a {}x{} texture ({} in use)", it->second.w, it->second.h, rt_count);
 +        return;
 +    }
 +    const size_t size = render_target_size(it->second.w, it->second.h);
@@ -1073,12 +1079,14 @@ index 0000000..2da1b55
 +}
 +
 +EXPORT(void, glCopyTexImage2D, GLenum t, GLint l, GLenum i, GLint x, GLint y, GLint w, GLint h, GLint b) {
++    drop_copy_target(emuenv, thread_id);
 +    touch_fbo(emuenv, thread_id);
 +    gl.CopyTexImage2D(t, l, i, x, y, w, h, b);
 +    check(export_name);
 +}
 +
 +EXPORT(void, glCopyTexSubImage2D, GLenum t, GLint l, GLint xo, GLint yo, GLint x, GLint y, GLint w, GLint h) {
++    drop_copy_target(emuenv, thread_id);
 +    touch_fbo(emuenv, thread_id);
 +    gl.CopyTexSubImage2D(t, l, xo, yo, x, y, w, h);
 +    check(export_name);
@@ -1596,8 +1604,7 @@ index 0000000..2da1b55
 +        const size_t bytes = static_cast<size_t>(w) * h * bytes_per_pixel(format, type);
 +        auto &t = textures[id];
 +        tex_bytes += bytes - t.bytes;
-+        if (t.w != w || t.h != h)
-+            free_rt(emuenv, thread_id, t);
++        free_rt(emuenv, thread_id, t);
 +        t.w = w;
 +        t.h = h;
 +        t.bytes = bytes;
@@ -1800,7 +1807,7 @@ index 0000000..2da1b55
 +        // What the driver takes up front: its SceLibc heap (sceLibcHeapSize of the engine), its
 +        // own memory, the parameter buffer and three swap buffers
 +        take(emuenv, thread_id, "SceLibcHeap", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, 32 << 20, "SceLibc");
-+        take(emuenv, thread_id, "SGXDriver", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, driver_memory, "the driver");
++        take(emuenv, thread_id, "SGXDriver", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 4 << 20, "the driver");
 +        take(emuenv, thread_id, "SGXParamBuffer", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 16 << 20, "the parameter buffer");
 +        take(emuenv, thread_id, "SwapChain", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 6 << 20, "the swap chain");
 +    });
@@ -2006,10 +2013,8 @@ index 0000000..2da1b55
 +}
 +
 +EXPORT(uint32_t, PVRSRVCreateVirtualAppHint, const void *hint) {
-+    driver_memory = static_cast<const uint32_t *>(hint)[2];
-+    if (const char *kib = std::getenv("GLES_HLE_DRIVER_KIB"))
-+        driver_memory = static_cast<size_t>(std::atoi(kib)) * 1024; // To test running out of it
-+    LOG_INFO("GLES HLE: driver memory {} KiB", driver_memory / 1024);
++    if (const char *n = std::getenv("GLES_HLE_MAX_RT"))
++        max_rt = std::atoi(n);
 +    return 1;
 +}
 diff --git a/vita3k/nids/include/nids/nids.inc b/vita3k/nids/include/nids/nids.inc

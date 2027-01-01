@@ -9,15 +9,18 @@
 
 #ifdef __vita__
 
-/* What the GPU driver is started with, in KiB */
+/* What the GPU driver is started with */
 struct VitaGpuHints {
-    unsigned int driver, pdsFragment, parameters;
+    unsigned int driver, pdsFragment, parameters; /* KiB */
+    unsigned int layout;                          /* OverloadTexLayout */
 };
 extern VitaGpuHints vitaGpuHints;
 
-/* Call first thing in main(). With a file config/gpu-probe.txt, this run and
- * the next ones measure how many render targets each set of hints allows; the
- * best set is then kept in config/gpu.txt. Returns whether this run does. */
+/* Call first thing in main(). Without config/gpu.txt, or with a file
+ * config/gpu-probe.txt, this run and the next ones time the ways to take a
+ * render target away from its texture (vita-targets.h) and check that it keeps
+ * its contents; the best one is kept in config/gpu.txt. Returns whether this
+ * run does. */
 bool vitaProbeSetup();
 
 /* The measure itself, on the thread of the GL context. Starts the program

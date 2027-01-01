@@ -26,6 +26,9 @@
 #include "etc-internal.h"
 #include "sharedstate.h"
 #include "config.h"
+#ifdef __vita__
+#include "vita/vita-targets.h"
+#endif
 
 /* Struct wrapping GLuint for some light type safety */
 #define DEF_GL_ID \
@@ -66,11 +69,17 @@ namespace TEX
 	static inline void del(ID id)
 	{
 		gl.DeleteTextures(1, &id.gl);
+#ifdef __vita__
+		vitaTextureDeleted(id.gl);
+#endif
 	}
 
 	static inline void bind(ID id)
 	{
 		gl.BindTexture(GL_TEXTURE_2D, id.gl);
+#ifdef __vita__
+		vitaTextureBound(id.gl);
+#endif
 	}
 
 	static inline void unbind()
@@ -81,6 +90,9 @@ namespace TEX
 	static inline void uploadImage(GLsizei width, GLsizei height, const void *data, GLenum format)
 	{
 		gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, format, GL_UNSIGNED_BYTE, data);
+#ifdef __vita__
+		vitaTextureImage(width, height);
+#endif
 	}
 
 	static inline void uploadSubImage(GLint x, GLint y, GLsizei width, GLsizei height, const void *data, GLenum format)
@@ -91,6 +103,9 @@ namespace TEX
 	static inline void allocEmpty(GLsizei width, GLsizei height)
 	{
 		gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+#ifdef __vita__
+		vitaTextureImage(width, height);
+#endif
 	}
 
 	static inline void setRepeat(bool mode)
@@ -130,10 +145,16 @@ namespace FBO
 	static inline void del(ID id)
 	{
 		gl.DeleteFramebuffers(1, &id.gl);
+#ifdef __vita__
+		vitaFramebufferDeleted(id.gl);
+#endif
 	}
 
 	static inline void bind(ID id)
 	{
+#ifdef __vita__
+		vitaFramebufferUsed(id.gl);
+#endif
 		boundFramebufferID = id;
 		gl.BindFramebuffer(GL_FRAMEBUFFER, id.gl);
 	}
@@ -146,10 +167,16 @@ namespace FBO
 	static inline void setTarget(TEX::ID target, unsigned colorAttach = 0)
 	{
 		gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + colorAttach, GL_TEXTURE_2D, target.gl, 0);
+#ifdef __vita__
+		vitaFramebufferAttached(boundFramebufferID.gl, target.gl);
+#endif
 	}
 
 	static inline void clear()
 	{
+#ifdef __vita__
+		vitaFramebufferUsed(boundFramebufferID.gl);
+#endif
 		gl.Clear(GL_COLOR_BUFFER_BIT);
 	}
 }
