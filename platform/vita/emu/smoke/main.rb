@@ -30,6 +30,10 @@ check('gc stress') { a = nil; 60.times { a = Array.new(20_000) { |i| "x#{i}" } }
 check('bignum') { (2**200).to_s.size == 61 }
 check('float format') { format('%.3f|%05d|%s', 1.0005, 42, 1.1) == '1.000|00042|1.1' || format('%.3f|%05d|%s', 1.0005, 42, 1.1) == '1.001|00042|1.1' }
 check('time') { Time.now.year >= 2024 && Time.now.strftime('%Y').to_i >= 2024 }
+check('local time') { t = Time.now; u = Time.local(t.year, t.month, t.day, t.hour, t.min, t.sec); (t - u).between?(0, 1) && t.hour == (t.to_i + t.utc_offset) / 3600 % 24 }
+check('time zone') { [Time.at(0), Time.local(2024, 1, 1), Time.local(2030, 7, 1)].all? { |t| t.utc_offset == Time.now.utc_offset && t.zone.is_a?(String) } }
+check('marshal time') { t = Time.now; u = Marshal.load(Marshal.dump(t)); u == t && u.hour == t.hour }
+System.puts("TEST time zone is #{Time.now.utc_offset / 3600.0} h, #{Time.now}")
 check('rand') { Random.new(42).rand(1000) == 102 && rand != rand }
 check('marshal') { Marshal.load(Marshal.dump({ a: Table.new(3, 3, 3), b: Color.new(1, 2, 3), c: Tone.new(1, 2, 3, 4) }))[:b].green == 2 }
 check('write file') { File.open('save_test.bin', 'wb') { |f| Marshal.dump([1, 'é'], f) }; File.open('save_test.bin', 'rb') { |f| Marshal.load(f) } == [1, 'é'] }

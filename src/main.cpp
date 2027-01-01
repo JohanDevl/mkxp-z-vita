@@ -209,6 +209,9 @@ int rgssThreadFun(void *userdata) {
   SDL_GL_MakeCurrent(threadData->window, threadData->glContext);
 #endif
   VITA_BOOTLOG("rgss: GL context ok");
+#ifdef __vita__
+  vitaSyncInstallGles();
+#endif
 
   /* Setup AL context */
   static const ALCint attrs[] = {

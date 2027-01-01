@@ -16,8 +16,12 @@
 #ifndef VITA_SYNC_H
 #define VITA_SYNC_H
 
-/* After the driver's modules are loaded, before the GL context is made */
+/* Before the GL context is made */
 void vitaSyncInstall();
+
+/* After it is made, as that loads libGLESv2. What the driver made until then
+ * keeps its objects. */
+void vitaSyncInstallGles();
 
 /* Logs how many objects there are. */
 void vitaSyncLog(const char *when);

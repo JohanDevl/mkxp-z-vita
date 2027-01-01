@@ -34,7 +34,7 @@ VitaGpuHints vitaGpuHints = {4 * 1024, 50, 16 * 1024, 0x11, 1};
 
 /* OverloadTexLayout: the low 4 bits are for power of two sizes, the next 4 for
  * the others; 0 is the driver's choice, 1 plain rows */
-static const struct { unsigned int layout; int gpuUpload; } STEPS[] = {{0x11, 1}, {0x11, 0}, {0x00, 0}};
+static const struct { unsigned int layout; int gpuUpload; } STEPS[] = {{0x11, 1}, {0x11, 0}};
 static const int STEP_COUNT = sizeof(STEPS) / sizeof(STEPS[0]);
 static const int COUNT = 8;
 

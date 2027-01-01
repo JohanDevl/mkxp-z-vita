@@ -216,7 +216,9 @@ void vitaSyncInstall() {
     char buf[96];
     snprintf(buf, sizeof(buf), "sync: libIMGEGL %08x %08x %08x", (unsigned)a, (unsigned)b, (unsigned)c);
     vitaBootLog(buf);
+}
 
+void vitaSyncInstallGles() {
     Module gles = {0, 0, 0};
     if (findModule("libGLESv2", gles)) {
         glesStart = gles.start;

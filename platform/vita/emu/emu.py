@@ -69,7 +69,9 @@ def start(*opts):
                    "warn-missing-firmware: false\ncheck-for-updates: false\nlog-level: 2\nvalidation-layer: false\n"
                    "audio-backend: SDL\ndiscord-rich-presence: false\nuser-id: 00\nuser-auto-connect: true\n"
                    f"cpu-opt: {'false' if '--precise' in opts else 'true'}\n")
-    env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(ROOT), GLES_HLE_SOCKET=str(SOCK),
+    # Not UTC, as in UTC the mistakes with local times do not show
+    env = dict({"TZ": "Europe/Paris"}, **os.environ)
+    env = dict(env, HOME=str(home), XDG_RUNTIME_DIR=str(ROOT), GLES_HLE_SOCKET=str(SOCK),
                SDL_AUDIODRIVER="dummy", LIBGL_ALWAYS_SOFTWARE="1", EGL_PLATFORM="surfaceless")
     if "--uncapped" in opts:
         env["GLES_HLE_UNCAPPED"] = "1"

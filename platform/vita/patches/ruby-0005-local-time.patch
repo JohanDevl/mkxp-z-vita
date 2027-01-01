@@ -1,0 +1,14 @@
+diff --git a/time.c b/time.c
+--- a/time.c
++++ b/time.c
+@@ -706,7 +706,9 @@ rb_localtime_r(const time_t *t, struct tm *result)
+ 	if (tmp) *result = *tmp;
+     }
+ #endif
+-#if defined(HAVE_MKTIME) && defined(LOCALTIME_OVERFLOW_PROBLEM)
++    /* On the Vita localtime_r follows the time zone of the console and mktime
++     * is always UTC, so this refuses every time anywhere else. */
++#if defined(HAVE_MKTIME) && defined(LOCALTIME_OVERFLOW_PROBLEM) && !defined(__vita__)
+     if (result) {
+         long gmtoff1 = 0;
+         long gmtoff2 = 0;
