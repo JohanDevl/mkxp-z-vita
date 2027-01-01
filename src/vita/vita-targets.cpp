@@ -9,16 +9,17 @@
 #include "vita-targets.h"
 
 #include <GLES2/gl2.h>
+#include <SDL_timer.h>
 
 #include <stddef.h>
 
 #include <unordered_map>
 #include <vector>
 
-/* 8, less the screen and the helper of VITA_RELEASE_PIXEL */
+/* 8, less the screen and one to spare */
 static const size_t MAX_LIVE = 6;
 
-VitaReleaseMethod vitaReleaseMethod = VITA_RELEASE_PIXEL;
+VitaReleaseMethod vitaReleaseMethod = VITA_RELEASE_UPLOAD;
 
 struct Texture {
     int width, height;
@@ -29,6 +30,7 @@ static std::unordered_map<GLuint, GLuint> attached; /* framebuffer -> texture */
 static std::vector<GLuint> live;                     /* textures, oldest first */
 static GLuint bound = 0;
 static unsigned int released = 0;
+static float readMs = 0;
 
 static void forget(GLuint tex) {
     for (size_t i = 0; i < live.size(); ++i)
@@ -74,36 +76,35 @@ void vitaFramebufferDeleted(unsigned int fbo) {
     attached.erase(it);
 }
 
-static void releasePixel(GLuint tex, GLuint fbo) {
-    static GLuint helperTex = 0, helperFbo = 0;
-    if (!helperTex) {
-        static const unsigned char pixels[8 * 8 * 4] = {0};
-        glGenTextures(1, &helperTex);
-        glBindTexture(GL_TEXTURE_2D, helperTex);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-        glGenFramebuffers(1, &helperFbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, helperFbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, helperTex, 0);
-    }
-    /* The pixel goes out and back in, so the contents do not change. */
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glBindTexture(GL_TEXTURE_2D, helperTex);
-    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 1, 1);
-    glBindFramebuffer(GL_FRAMEBUFFER, helperFbo);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 1, 1);
-}
-
-static void releaseUpload(GLuint tex, const Texture &t) {
+static void release(GLuint tex, const Texture &t) {
     static std::vector<unsigned char> pixels;
     pixels.resize((size_t)t.width * t.height * 4);
+
+    const Uint64 start = SDL_GetPerformanceCounter();
     glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
     glReadPixels(0, 0, t.width, t.height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    readMs += (SDL_GetPerformanceCounter() - start) * 1000.f / SDL_GetPerformanceFrequency();
+
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (vitaReleaseMethod == VITA_RELEASE_RECREATE) {
+        /* The framebuffer first, it holds on to the texture. */
+        glDeleteFramebuffers(1, &t.fbo);
+        glDeleteTextures(1, &tex);
+    }
     glBindTexture(GL_TEXTURE_2D, tex);
+    if (vitaReleaseMethod == VITA_RELEASE_RECREATE) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, t.width, t.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    if (vitaReleaseMethod == VITA_RELEASE_RECREATE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
     if (pixels.size() > 1024 * 1024)
         std::vector<unsigned char>().swap(pixels);
 }
@@ -125,10 +126,7 @@ void vitaFramebufferUsed(unsigned int fbo) {
         const auto t = textures.find(oldest);
         if (t == textures.end() || !t->second.fbo)
             continue;
-        if (vitaReleaseMethod == VITA_RELEASE_PIXEL)
-            releasePixel(oldest, t->second.fbo);
-        else
-            releaseUpload(oldest, t->second);
+        release(oldest, t->second);
         glBindTexture(GL_TEXTURE_2D, bound);
         ++released;
     }
@@ -136,5 +134,6 @@ void vitaFramebufferUsed(unsigned int fbo) {
 }
 
 unsigned int vitaTargetsReleased() { return released; }
+float vitaTargetsReadMs() { return readMs; }
 
 #endif /* __vita__ */

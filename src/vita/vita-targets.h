@@ -18,11 +18,11 @@
  * gl-util.h reports what happens to textures and framebuffers. */
 
 enum VitaReleaseMethod {
-    /* glCopyTexSubImage2D makes the driver drop the target of the texture it
-     * copies into, and one pixel copied over itself is enough. */
-    VITA_RELEASE_PIXEL = 0,
-    /* Read the texture and upload it again */
-    VITA_RELEASE_UPLOAD = 1
+    /* Read the texture and give it a new image, which drops the target. */
+    VITA_RELEASE_UPLOAD = 0,
+    /* Read it, delete it with its framebuffer, and make both again under the
+     * same names. */
+    VITA_RELEASE_RECREATE = 1
 };
 extern VitaReleaseMethod vitaReleaseMethod;
 
@@ -36,8 +36,10 @@ void vitaFramebufferDeleted(unsigned int fbo);
 /* Call before fbo is bound, respectively before the first draw into it */
 void vitaFramebufferUsed(unsigned int fbo);
 
-/* How many targets were taken away since the start */
+/* How many targets were taken away since the start, and the time it took to
+ * read the textures */
 unsigned int vitaTargetsReleased();
+float vitaTargetsReadMs();
 
 #endif /* __vita__ */
 

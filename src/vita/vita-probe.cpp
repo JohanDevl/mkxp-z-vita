@@ -37,7 +37,7 @@ static const int STEP_COUNT = sizeof(LAYOUTS) / sizeof(LAYOUTS[0]);
 static const int COUNT = 8;
 
 /* gpu-probe.txt: the next step, then the best result so far */
-static int step = -1, next = 0, bestStep = -1, bestMethod = VITA_RELEASE_UPLOAD;
+static int step = -1, next = 0, bestStep = -1, bestMethod = VITA_RELEASE_RECREATE;
 static float bestTime = 1e9f;
 static int lines = 0;
 
@@ -69,7 +69,7 @@ static bool readChoice() {
     fclose(f);
     if (ok) {
         vitaGpuHints = h;
-        vitaReleaseMethod = method == VITA_RELEASE_PIXEL ? VITA_RELEASE_PIXEL : VITA_RELEASE_UPLOAD;
+        vitaReleaseMethod = method == VITA_RELEASE_UPLOAD ? VITA_RELEASE_UPLOAD : VITA_RELEASE_RECREATE;
     }
     return ok;
 }
@@ -104,9 +104,11 @@ bool vitaProbeSetup() {
     return true;
 }
 
-static void useFramebuffer(GLuint fbo) {
+/* False when there is no target for it; nothing may be bound to it again. */
+static bool useFramebuffer(GLuint fbo) {
     vitaFramebufferUsed(fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 }
 
 /* Eight clearly different colours */
@@ -139,9 +141,12 @@ static bool same(int x, int y, int i) {
 /* Draws into more textures than there can be targets, over and over, and
  * looks whether anything got lost. Returns ms per target taken away. */
 static float measure(VitaReleaseMethod method, int w, int h, bool &correct) {
+    while (glGetError() != GL_NO_ERROR) {}
     vitaReleaseMethod = method;
     GLuint tex[COUNT], fbo[COUNT];
-    for (int i = 0; i < COUNT; ++i) {
+    int created = 0;
+    bool refused = false;
+    for (int i = 0; i < COUNT && !refused; ++i) {
         glGenTextures(1, &tex[i]);
         glBindTexture(GL_TEXTURE_2D, tex[i]);
         vitaTextureBound(tex[i]);
@@ -155,7 +160,10 @@ static float measure(VitaReleaseMethod method, int w, int h, bool &correct) {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo[i]);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex[i], 0);
         vitaFramebufferAttached(fbo[i], tex[i]);
-        useFramebuffer(fbo[i]);
+        ++created;
+        refused = !useFramebuffer(fbo[i]);
+        if (refused)
+            break;
         box(0, 0, w, h, i);
         box(0, 0, 2, 2, i + 1);
         box(w / 2, h / 2, w / 4, h / 4, i + 2);
@@ -163,19 +171,25 @@ static float measure(VitaReleaseMethod method, int w, int h, bool &correct) {
     glFinish();
 
     const unsigned int before = vitaTargetsReleased();
+    const float readBefore = vitaTargetsReadMs();
     const Uint64 start = SDL_GetPerformanceCounter();
-    for (int round = 0; round < 3; ++round)
+    for (int round = 0; round < 3 && !refused; ++round)
         for (int i = 0; i < COUNT; ++i) {
-            useFramebuffer(fbo[i]);
+            refused = !useFramebuffer(fbo[i]);
+            if (refused)
+                break;
             box(4 + 4 * round, 4, 4, 4, i + 3 + round);
         }
     glFinish();
     const float ms = (SDL_GetPerformanceCounter() - start) * 1000.f / SDL_GetPerformanceFrequency();
     const unsigned int releases = vitaTargetsReleased() - before;
+    const float read = vitaTargetsReadMs() - readBefore;
 
     int wrong = 0;
-    for (int i = 0; i < COUNT; ++i) {
-        useFramebuffer(fbo[i]);
+    for (int i = 0; i < COUNT && !refused; ++i) {
+        refused = !useFramebuffer(fbo[i]);
+        if (refused)
+            break;
         wrong += !same(0, 0, i + 1);
         wrong += !same(w - 1, h - 1, i);
         wrong += !same(w / 2 + 1, h / 2 + 1, i + 2);
@@ -186,7 +200,7 @@ static float measure(VitaReleaseMethod method, int w, int h, bool &correct) {
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDisable(GL_SCISSOR_TEST);
-    for (int i = 0; i < COUNT; ++i) {
+    for (int i = 0; i < created; ++i) {
         glDeleteFramebuffers(1, &fbo[i]);
         vitaFramebufferDeleted(fbo[i]);
         glDeleteTextures(1, &tex[i]);
@@ -194,11 +208,12 @@ static float measure(VitaReleaseMethod method, int w, int h, bool &correct) {
     }
 
     const float each = releases ? ms / releases : 1e9f;
-    char buf[160];
-    snprintf(buf, sizeof(buf), "probe: layout %02x method %d %dx%d: %.2f ms each, %u releases, %d of %d pixels wrong, error %04x",
-             LAYOUTS[step], (int)method, w, h, each, releases, wrong, COUNT * 6, error);
+    char buf[200];
+    snprintf(buf, sizeof(buf), "probe: layout %02x method %d %dx%d: %.2f ms each (%.2f reading), %u releases, %d of %d pixels wrong, error %04x%s",
+             LAYOUTS[step], (int)method, w, h, each, releases ? read / releases : 0, releases, wrong, COUNT * 6, error,
+             refused ? ", REFUSED" : "");
     vitaBootLog(buf);
-    correct = correct && !wrong && !error && releases;
+    correct = correct && !wrong && !error && !refused && releases;
     return each;
 }
 
@@ -208,7 +223,7 @@ void vitaProbeRun() {
 
     /* A letter, a line of text, a dialogue, a full screen */
     static const int SIZES[][2] = {{32, 32}, {128, 64}, {480, 96}, {512, 384}};
-    for (int m = VITA_RELEASE_PIXEL; m <= VITA_RELEASE_UPLOAD; ++m) {
+    for (int m = VITA_RELEASE_UPLOAD; m <= VITA_RELEASE_RECREATE; ++m) {
         bool correct = true;
         float total = 0;
         for (size_t i = 0; i < sizeof(SIZES) / sizeof(SIZES[0]); ++i) {
